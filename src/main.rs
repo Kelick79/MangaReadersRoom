@@ -2,6 +2,7 @@
 
 mod app;
 mod gpu;
+mod text_view;
 
 use eframe::egui;
 

@@ -11,6 +11,8 @@ use manga_readers_room::settings::{BookState, Store};
 use manga_readers_room::source::{self, PageSource};
 
 use crate::gpu::{self, Filters, PageRenderer};
+use crate::text_view::{self, TextBook};
+use manga_readers_room::settings::{TextFont, TextTheme};
 
 /// Keep at most this much page texture data on the GPU.
 const GPU_BUDGET: usize = 768 * 1024 * 1024;
@@ -33,6 +35,11 @@ pub struct App {
     decoder: Decoder,
     store: Store,
     book: Option<Book>,
+    text: Option<TextBook>,
+    /// Font settings the reading font was last installed for.
+    font_for: Option<(TextFont, Option<PathBuf>)>,
+    font_name: String,
+    last_title: String,
     filters: Filters,
     show_ui: bool,
     error: Option<String>,
@@ -71,6 +78,10 @@ impl App {
             decoder,
             store,
             book: None,
+            text: None,
+            font_for: None,
+            font_name: String::new(),
+            last_title: String::new(),
             filters,
             show_ui: true,
             error: None,
@@ -87,6 +98,28 @@ impl App {
 
     fn open(&mut self, path: &Path) {
         self.save_book();
+        let is_text = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| source::has_ext(n, &["txt"]));
+        if is_text {
+            let saved = self
+                .store
+                .books
+                .get(&Store::key(path))
+                .map(|b| b.text_offset)
+                .unwrap_or(0);
+            match TextBook::open(path, saved) {
+                Ok(t) => {
+                    self.text = Some(t);
+                    self.book = None;
+                    self.error = None;
+                    self.dirty = true;
+                }
+                Err(e) => self.error = Some(e.to_string()),
+            }
+            return;
+        }
         match source::open(path) {
             Ok((src, start)) if !src.is_empty() => {
                 let src: Arc<dyn PageSource> = Arc::from(src);
@@ -114,6 +147,7 @@ impl App {
                 let n = src.len();
                 let sizes = vec![None; n];
                 let layout = Layout::compute(&sizes, &opts);
+                self.text = None;
                 self.book = Some(Book {
                     src,
                     generation,
@@ -144,8 +178,18 @@ impl App {
                     page_count: b.src.len(),
                     layout: b.opts.clone(),
                     last_opened: now,
+                    text_offset: 0,
                 },
             );
+        }
+        if let Some(t) = &self.text {
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let e = self.store.books.entry(Store::key(&t.path)).or_default();
+            e.text_offset = t.offset();
+            e.last_opened = now;
         }
         self.store.high_quality = self.filters.high_quality;
         self.store.sharpen = self.filters.sharpen;
@@ -283,6 +327,10 @@ impl App {
         if ctx.egui_wants_keyboard_input() {
             return;
         }
+        if self.text.is_some() {
+            self.handle_text_input(ctx);
+            return;
+        }
         let rtl = self.book.as_ref().map(|b| b.opts.rtl).unwrap_or(false);
         // In RTL books the "next" arrow points left, like turning a real manga page.
         let (left, right) = if rtl { (1, -1) } else { (-1, 1) };
@@ -377,7 +425,9 @@ impl App {
                 if let Some(p) = rfd::FileDialog::new()
                     .add_filter(
                         "책",
-                        &["zip", "cbz", "jpg", "jpeg", "png", "webp", "gif", "bmp"],
+                        &[
+                            "zip", "cbz", "txt", "jpg", "jpeg", "png", "webp", "gif", "bmp",
+                        ],
                     )
                     .pick_file()
                 {
@@ -390,6 +440,222 @@ impl App {
                 }
             }
             Action::Open(p) => self.open(&p),
+        }
+    }
+
+    fn handle_text_input(&mut self, ctx: &egui::Context) {
+        let mut nav = 0isize;
+        let mut actions = Vec::new();
+        let mut toc = false;
+        let mut wheel = self.wheel_acc;
+        ctx.input(|i| {
+            for ev in &i.events {
+                match ev {
+                    egui::Event::MouseWheel { unit, delta, .. } => {
+                        let step = match unit {
+                            egui::MouseWheelUnit::Point => 80.0,
+                            _ => 1.0,
+                        };
+                        wheel += delta.y / step;
+                    }
+                    egui::Event::Key {
+                        key,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } => match key {
+                        Key::ArrowRight | Key::ArrowDown | Key::PageDown | Key::Space => nav += 1,
+                        Key::ArrowLeft | Key::ArrowUp | Key::PageUp | Key::Backspace => nav -= 1,
+                        Key::Home => actions.push(Action::First),
+                        Key::End => actions.push(Action::Last),
+                        Key::T => toc = true,
+                        Key::Tab => actions.push(Action::ToggleUi),
+                        Key::F | Key::F11 => actions.push(Action::Fullscreen),
+                        Key::Escape => actions.push(Action::ExitFullscreen),
+                        Key::O if modifiers.command => actions.push(Action::OpenFile),
+                        _ => {}
+                    },
+                    _ => {}
+                }
+            }
+            for f in &i.raw.dropped_files {
+                actions.push(Action::Open(f.path().to_path_buf()));
+            }
+        });
+        let notches = wheel.trunc();
+        self.wheel_acc = wheel - notches;
+        nav -= notches as isize;
+        if let Some(t) = &mut self.text {
+            if nav != 0 {
+                t.turn(nav);
+            }
+            if toc {
+                t.show_toc = !t.show_toc;
+            }
+        }
+        for a in actions {
+            match a {
+                Action::First => {
+                    if let Some(t) = &mut self.text {
+                        t.jump_para(0);
+                    }
+                }
+                Action::Last => {
+                    if let Some(t) = &mut self.text {
+                        t.jump_fraction(1.0);
+                    }
+                }
+                a => self.act(ctx, a),
+            }
+        }
+    }
+
+    fn text_top_bar(&mut self, ui: &mut egui::Ui) {
+        let mut act = None;
+        let st = &mut self.store.text_style;
+        let before = st.clone();
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("📂 파일").on_hover_text("Ctrl+O").clicked() {
+                act = Some(Action::OpenFile);
+            }
+            ui.separator();
+            if let Some(t) = &mut self.text
+                && ui.selectable_label(t.show_toc, "목차 (T)").clicked()
+            {
+                t.show_toc = !t.show_toc;
+            }
+            ui.separator();
+            for (th, name) in [
+                (TextTheme::Paper, "종이"),
+                (TextTheme::Sepia, "세피아"),
+                (TextTheme::Dark, "다크"),
+                (TextTheme::Black, "블랙"),
+            ] {
+                let pal = text_view::palette(th);
+                let txt = egui::RichText::new(format!(" {name} "))
+                    .color(pal.fg)
+                    .background_color(pal.bg);
+                if ui.selectable_label(st.theme == th, txt).clicked() {
+                    st.theme = th;
+                }
+            }
+            ui.separator();
+            ui.selectable_value(&mut st.font, TextFont::Serif, "명조");
+            ui.selectable_value(&mut st.font, TextFont::Sans, "고딕");
+            if ui
+                .button("글꼴 파일…")
+                .on_hover_text(self.font_name.as_str())
+                .clicked()
+            {
+                st.custom_font = rfd::FileDialog::new()
+                    .add_filter("font", &["ttf", "otf", "ttc"])
+                    .pick_file();
+            }
+            if st.custom_font.is_some()
+                && ui
+                    .small_button("✕")
+                    .on_hover_text("시스템 글꼴로")
+                    .clicked()
+            {
+                st.custom_font = None;
+            }
+            ui.separator();
+            ui.add(
+                egui::DragValue::new(&mut st.size)
+                    .range(12.0..=40.0)
+                    .speed(0.2)
+                    .prefix("크기 "),
+            );
+            ui.add(
+                egui::DragValue::new(&mut st.line_height)
+                    .range(1.2..=2.6)
+                    .speed(0.01)
+                    .prefix("줄간격 "),
+            );
+            ui.menu_button("레이아웃", |ui| {
+                ui.add(egui::Slider::new(&mut st.margin, 0.0..=0.15).text("여백"));
+                ui.add(egui::Slider::new(&mut st.measure, 20.0..=60.0).text("한 줄 글자 수"));
+                ui.add(egui::Slider::new(&mut st.para_gap, 0.0..=1.5).text("문단 간격"));
+                ui.checkbox(&mut st.two_page, "넓은 화면에서 양쪽 2쪽");
+                ui.checkbox(&mut st.justify, "양쪽 정렬");
+                ui.checkbox(&mut st.indent, "문단 첫 줄 들여쓰기");
+                if ui.button("기본값").clicked() {
+                    *st = Default::default();
+                }
+            });
+        });
+        if *st != before {
+            self.dirty = true;
+        }
+        if let Some(a) = act {
+            self.act(ui.ctx(), a);
+        }
+    }
+
+    fn text_bottom_bar(&mut self, ui: &mut egui::Ui) {
+        let Some(t) = &mut self.text else { return };
+        let old = t.progress() * 100.0;
+        let mut pct = old;
+        let chapter = t
+            .doc
+            .chapter_at(t.pos.0)
+            .map(|c| c.title.clone())
+            .unwrap_or_default();
+        let title = t.title();
+        let changed = ui
+            .horizontal(|ui| {
+                ui.label(title);
+                ui.separator();
+                let r = ui.add(
+                    egui::Slider::new(&mut pct, 0.0..=100.0)
+                        .suffix("%")
+                        .fixed_decimals(1),
+                );
+                ui.weak(chapter);
+                // the slider can report a change from its own rounding; only act on real moves
+                r.changed() && (r.dragged() || r.has_focus()) && (pct - old).abs() > 0.01
+            })
+            .inner;
+        if changed {
+            t.jump_fraction(pct / 100.0);
+            self.dirty = true;
+        }
+    }
+
+    fn draw_text(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let st = self.store.text_style.clone();
+        let want = (st.font, st.custom_font.clone());
+        if self.font_for.as_ref() != Some(&want) {
+            self.font_name = text_view::install_font(&ctx, &st);
+            self.font_for = Some(want);
+            // The new font family only exists from the next pass on.
+            ui.painter()
+                .rect_filled(ui.max_rect(), 0.0, text_view::palette(st.theme).bg);
+            ctx.request_repaint();
+            return;
+        }
+        let Some(t) = &mut self.text else { return };
+        if let Some(p) = text_view::toc(&ctx, t) {
+            t.jump_para(p);
+            self.dirty = true;
+        }
+        let full = ui.max_rect();
+        let resp = ui.interact(full, ui.scope_id().with("text"), egui::Sense::click());
+        if text_view::draw(ui, t, &st) {
+            self.dirty = true;
+        }
+        if resp.clicked()
+            && let Some(pos) = resp.interact_pointer_pos()
+        {
+            // left third = back, rest = forward (like most e-readers)
+            let d = if pos.x < full.left() + full.width() / 3.0 {
+                -1
+            } else {
+                1
+            };
+            t.turn(d);
+            ctx.request_repaint();
         }
     }
 
@@ -592,23 +858,46 @@ impl eframe::App for App {
         self.handle_input(&ctx);
         self.schedule();
 
-        if let Some(b) = &self.book {
-            let title = format!(
+        let title = if let Some(b) = &self.book {
+            format!(
                 "{} — {}/{} — MangaReadersRoom",
                 b.src.title(),
                 b.page + 1,
                 b.src.len()
-            );
-            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
+            )
+        } else if let Some(t) = &self.text {
+            format!(
+                "{} — {:.0}% — MangaReadersRoom",
+                t.title(),
+                t.progress() * 100.0
+            )
+        } else {
+            "MangaReadersRoom".to_string()
+        };
+        if title != self.last_title {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.last_title = title;
         }
 
+        let text_mode = self.text.is_some();
         if self.show_ui {
-            egui::Panel::top("top").show(ui, |ui| self.top_bar(ui));
-            egui::Panel::bottom("bottom").show(ui, |ui| self.bottom_bar(ui));
+            if text_mode {
+                egui::Panel::top("top").show(ui, |ui| self.text_top_bar(ui));
+                egui::Panel::bottom("bottom").show(ui, |ui| self.text_bottom_bar(ui));
+            } else {
+                egui::Panel::top("top").show(ui, |ui| self.top_bar(ui));
+                egui::Panel::bottom("bottom").show(ui, |ui| self.bottom_bar(ui));
+            }
         }
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
-            .show(ui, |ui| self.draw_pages(ui));
+            .show(ui, |ui| {
+                if text_mode {
+                    self.draw_text(ui)
+                } else {
+                    self.draw_pages(ui)
+                }
+            });
 
         if self.dirty && self.last_save.elapsed() > Duration::from_secs(3) {
             self.save_book();

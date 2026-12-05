@@ -21,6 +21,8 @@ natord = "1"
 rfd = "0.18"
 log = "0.4"
 env_logger = { version = "0.11", default-features = false, features = ["auto-color", "humantime"] }
+chardetng = "1"
+encoding_rs = "0.8"
 
 [profile.release]
 lto = "thin"

@@ -31,6 +31,64 @@ pub struct BookState {
     pub layout: LayoutOpts,
     /// Unix seconds; used to sort "recently read".
     pub last_opened: u64,
+    /// Text novels: byte offset of the first character on screen.
+    #[serde(default)]
+    pub text_offset: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum TextTheme {
+    Paper,
+    Sepia,
+    Dark,
+    Black,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum TextFont {
+    /// Serif / Myeongjo (바탕, 游明朝 …) found on the system
+    Serif,
+    /// Sans / Gothic (맑은 고딕, 游ゴシック …) found on the system
+    Sans,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct TextStyle {
+    pub theme: TextTheme,
+    pub font: TextFont,
+    /// A user-chosen .ttf/.otf/.ttc that overrides `font`.
+    pub custom_font: Option<std::path::PathBuf>,
+    pub size: f32,
+    /// Line height as a multiple of the font size.
+    pub line_height: f32,
+    /// Extra space between paragraphs, in lines.
+    pub para_gap: f32,
+    /// Outer margin as a fraction of the window's shorter side.
+    pub margin: f32,
+    /// Maximum characters per line; long lines are hard to read.
+    pub measure: f32,
+    pub two_page: bool,
+    pub justify: bool,
+    pub indent: bool,
+}
+
+impl Default for TextStyle {
+    fn default() -> Self {
+        Self {
+            theme: TextTheme::Paper,
+            font: TextFont::Serif,
+            custom_font: None,
+            size: 19.0,
+            line_height: 1.8,
+            para_gap: 0.35,
+            margin: 0.06,
+            measure: 36.0,
+            two_page: true,
+            justify: true,
+            indent: false,
+        }
+    }
 }
 
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -39,6 +97,8 @@ pub struct Store {
     pub default_layout: LayoutOpts,
     pub high_quality: bool,
     pub sharpen: f32,
+    #[serde(default)]
+    pub text_style: TextStyle,
     pub books: HashMap<String, BookState>,
     #[serde(skip)]
     path: PathBuf,

@@ -7,3 +7,4 @@ pub mod decode;
 pub mod layout;
 pub mod settings;
 pub mod source;
+pub mod text;
