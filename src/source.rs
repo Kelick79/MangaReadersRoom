@@ -56,7 +56,7 @@ pub fn open(path: &Path) -> io::Result<(Box<dyn PageSource>, usize)> {
     }
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
-        format!("지원하지 않는 형식입니다: {name}"),
+        crate::i18n::tf("err.unsupported", &[name]),
     ))
 }
 

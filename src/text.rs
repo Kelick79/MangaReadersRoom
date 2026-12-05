@@ -168,12 +168,34 @@ pub fn is_chapter_title(line: &str) -> bool {
         return true;
     }
     let lower = s.to_lowercase();
-    for w in ["chapter", "prologue", "epilogue", "episode"] {
+    for w in [
+        "chapter",
+        "prologue",
+        "epilogue",
+        "episode",
+        "capítulo",
+        "prólogo",
+        "epílogo",
+        "chapitre",
+        "épilogue",
+        "kapitel",
+        "prolog",
+        "epilog",
+        "глава",
+        "пролог",
+        "эпилог",
+        "序幕",
+        "楔子",
+        "尾声",
+        "尾聲",
+    ] {
         if lower.starts_with(w) {
             return true;
         }
     }
-    const UNITS: [char; 8] = ['장', '화', '부', '편', '권', '章', '話', '節'];
+    const UNITS: [char; 12] = [
+        '장', '화', '부', '편', '권', '章', '話', '節', '回', '节', '卷', '话',
+    ];
     // 제N장 / 第N章
     for prefix in ["제", "第"] {
         if let Some(rest) = s.strip_prefix(prefix)

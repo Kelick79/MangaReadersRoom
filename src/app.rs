@@ -12,6 +12,7 @@ use manga_readers_room::source::{self, PageSource};
 
 use crate::gpu::{self, Filters, PageRenderer};
 use crate::text_view::{self, TextBook};
+use manga_readers_room::i18n::{self, t, tf};
 use manga_readers_room::settings::{TextFont, TextTheme};
 
 /// Keep at most this much page texture data on the GPU.
@@ -54,15 +55,13 @@ impl App {
         cc: &eframe::CreationContext<'_>,
         initial: Option<PathBuf>,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        let rs = cc
-            .wgpu_render_state
-            .clone()
-            .ok_or("wgpu 렌더러를 초기화하지 못했습니다")?;
+        let rs = cc.wgpu_render_state.clone().ok_or(t("err.no_gpu"))?;
         PageRenderer::install(&rs);
         let max_dim = rs.device.limits().max_texture_dimension_2d;
         let ctx = cc.egui_ctx.clone();
         let decoder = Decoder::new(max_dim, move || ctx.request_repaint());
         let store = Store::load();
+        i18n::set_language(store.language.as_deref());
         // On a software rasterizer (VM, remote desktop without GPU) the 8x8-tap shader is
         // too slow, so start in bilinear mode there. The user can still press Q.
         let software = rs.adapter.get_info().device_type == eframe::wgpu::DeviceType::Cpu;
@@ -160,7 +159,7 @@ impl App {
                 self.error = None;
                 self.dirty = true;
             }
-            Ok(_) => self.error = Some(format!("이미지가 없습니다: {}", path.display())),
+            Ok(_) => self.error = Some(tf("err.no_images", &[&path.display().to_string()])),
             Err(e) => self.error = Some(e.to_string()),
         }
     }
@@ -424,7 +423,7 @@ impl App {
             Action::OpenFile => {
                 if let Some(p) = rfd::FileDialog::new()
                     .add_filter(
-                        "책",
+                        t("dlg.books"),
                         &[
                             "zip", "cbz", "txt", "jpg", "jpeg", "png", "webp", "gif", "bmp",
                         ],
@@ -513,23 +512,29 @@ impl App {
     fn text_top_bar(&mut self, ui: &mut egui::Ui) {
         let mut act = None;
         let st = &mut self.store.text_style;
+        let language = &mut self.store.language;
+        let mut lang_changed = false;
         let before = st.clone();
         ui.horizontal_wrapped(|ui| {
-            if ui.button("📂 파일").on_hover_text("Ctrl+O").clicked() {
+            if ui
+                .button(t("btn.open_file"))
+                .on_hover_text("Ctrl+O")
+                .clicked()
+            {
                 act = Some(Action::OpenFile);
             }
             ui.separator();
-            if let Some(t) = &mut self.text
-                && ui.selectable_label(t.show_toc, "목차 (T)").clicked()
+            if let Some(tb) = &mut self.text
+                && ui.selectable_label(tb.show_toc, t("txt.toc")).clicked()
             {
-                t.show_toc = !t.show_toc;
+                tb.show_toc = !tb.show_toc;
             }
             ui.separator();
             for (th, name) in [
-                (TextTheme::Paper, "종이"),
-                (TextTheme::Sepia, "세피아"),
-                (TextTheme::Dark, "다크"),
-                (TextTheme::Black, "블랙"),
+                (TextTheme::Paper, t("txt.theme.paper")),
+                (TextTheme::Sepia, t("txt.theme.sepia")),
+                (TextTheme::Dark, t("txt.theme.dark")),
+                (TextTheme::Black, t("txt.theme.black")),
             ] {
                 let pal = text_view::palette(th);
                 let txt = egui::RichText::new(format!(" {name} "))
@@ -540,10 +545,10 @@ impl App {
                 }
             }
             ui.separator();
-            ui.selectable_value(&mut st.font, TextFont::Serif, "명조");
-            ui.selectable_value(&mut st.font, TextFont::Sans, "고딕");
+            ui.selectable_value(&mut st.font, TextFont::Serif, t("txt.serif"));
+            ui.selectable_value(&mut st.font, TextFont::Sans, t("txt.sans"));
             if ui
-                .button("글꼴 파일…")
+                .button(t("txt.font_file"))
                 .on_hover_text(self.font_name.as_str())
                 .clicked()
             {
@@ -554,7 +559,7 @@ impl App {
             if st.custom_font.is_some()
                 && ui
                     .small_button("✕")
-                    .on_hover_text("시스템 글꼴로")
+                    .on_hover_text(t("txt.system_font"))
                     .clicked()
             {
                 st.custom_font = None;
@@ -564,26 +569,32 @@ impl App {
                 egui::DragValue::new(&mut st.size)
                     .range(12.0..=40.0)
                     .speed(0.2)
-                    .prefix("크기 "),
+                    .prefix(format!("{} ", t("txt.size"))),
             );
             ui.add(
                 egui::DragValue::new(&mut st.line_height)
                     .range(1.2..=2.6)
                     .speed(0.01)
-                    .prefix("줄간격 "),
+                    .prefix(format!("{} ", t("txt.line_height"))),
             );
-            ui.menu_button("레이아웃", |ui| {
-                ui.add(egui::Slider::new(&mut st.margin, 0.0..=0.15).text("여백"));
-                ui.add(egui::Slider::new(&mut st.measure, 20.0..=60.0).text("한 줄 글자 수"));
-                ui.add(egui::Slider::new(&mut st.para_gap, 0.0..=1.5).text("문단 간격"));
-                ui.checkbox(&mut st.two_page, "넓은 화면에서 양쪽 2쪽");
-                ui.checkbox(&mut st.justify, "양쪽 정렬");
-                ui.checkbox(&mut st.indent, "문단 첫 줄 들여쓰기");
-                if ui.button("기본값").clicked() {
+            ui.menu_button(t("txt.layout"), |ui| {
+                ui.add(egui::Slider::new(&mut st.margin, 0.0..=0.15).text(t("txt.margin")));
+                ui.add(egui::Slider::new(&mut st.measure, 20.0..=60.0).text(t("txt.measure")));
+                ui.add(egui::Slider::new(&mut st.para_gap, 0.0..=1.5).text(t("txt.para_gap")));
+                ui.checkbox(&mut st.two_page, t("txt.two_page"));
+                ui.checkbox(&mut st.justify, t("txt.justify"));
+                ui.checkbox(&mut st.indent, t("txt.indent"));
+                if ui.button(t("txt.defaults")).clicked() {
                     *st = Default::default();
                 }
             });
+            ui.separator();
+            lang_changed = language_menu(ui, language);
         });
+        if lang_changed {
+            self.dirty = true;
+        }
+
         if *st != before {
             self.dirty = true;
         }
@@ -662,37 +673,39 @@ impl App {
     fn top_bar(&mut self, ui: &mut egui::Ui) {
         let mut act = None;
         ui.horizontal_wrapped(|ui| {
-            if ui.button("📂 파일").on_hover_text("Ctrl+O").clicked() {
+            if ui
+                .button(t("btn.open_file"))
+                .on_hover_text("Ctrl+O")
+                .clicked()
+            {
                 act = Some(Action::OpenFile);
             }
-            if ui.button("📁 폴더").clicked() {
+            if ui.button(t("btn.open_folder")).clicked() {
                 act = Some(Action::OpenFolder);
             }
             ui.separator();
             if let Some(b) = &self.book {
                 let o = &b.opts;
                 if ui
-                    .selectable_label(o.mode == ViewMode::Double, "양면 (D)")
+                    .selectable_label(o.mode == ViewMode::Double, t("img.double"))
                     .clicked()
                 {
                     act = Some(Action::ToggleDouble);
                 }
-                if ui.selectable_label(o.rtl, "우→좌 (R)").clicked() {
+                if ui.selectable_label(o.rtl, t("img.rtl")).clicked() {
                     act = Some(Action::ToggleRtl);
                 }
                 if ui
-                    .selectable_label(o.cover_alone, "표지 단독 (C)")
-                    .on_hover_text("끄면 모든 짝이 한 칸 밀립니다")
+                    .selectable_label(o.cover_alone, t("img.cover"))
+                    .on_hover_text(t("img.cover_tip"))
                     .clicked()
                 {
                     act = Some(Action::ToggleCover);
                 }
                 let forced = o.forced_single.contains(&b.page);
                 if ui
-                    .selectable_label(forced, "이 페이지 단독 (S)")
-                    .on_hover_text(
-                        "중간에 페이지가 빠져 짝이 어긋날 때: 여기서부터 짝을 다시 맞춥니다",
-                    )
+                    .selectable_label(forced, t("img.single_here"))
+                    .on_hover_text(t("img.single_here_tip"))
                     .clicked()
                 {
                     act = Some(Action::ToggleForcedSingle);
@@ -700,26 +713,36 @@ impl App {
                 ui.separator();
             }
             if ui
-                .selectable_label(self.filters.high_quality, "고화질 (Q)")
-                .on_hover_text("켜짐: Lanczos(선형광) + 언샤프 / 꺼짐: 바이리니어")
+                .selectable_label(self.filters.high_quality, t("img.hq"))
+                .on_hover_text(t("img.hq_tip"))
                 .clicked()
             {
                 act = Some(Action::ToggleQuality);
             }
             ui.add_enabled(
                 self.filters.high_quality,
-                egui::Slider::new(&mut self.filters.sharpen, 0.0..=1.0).text("샤픈"),
+                egui::Slider::new(&mut self.filters.sharpen, 0.0..=1.0).text(t("img.sharpen")),
             );
-            ui.menu_button("보정", |ui| {
-                ui.add(egui::Slider::new(&mut self.filters.brightness, -0.3..=0.3).text("밝기"));
-                ui.add(egui::Slider::new(&mut self.filters.contrast, 0.5..=1.8).text("대비"));
-                ui.add(egui::Slider::new(&mut self.filters.gamma, 0.5..=2.0).text("감마"));
-                if ui.button("초기화").clicked() {
+            ui.menu_button(t("img.adjust"), |ui| {
+                ui.add(
+                    egui::Slider::new(&mut self.filters.brightness, -0.3..=0.3)
+                        .text(t("img.brightness")),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.filters.contrast, 0.5..=1.8)
+                        .text(t("img.contrast")),
+                );
+                ui.add(egui::Slider::new(&mut self.filters.gamma, 0.5..=2.0).text(t("img.gamma")));
+                if ui.button(t("img.reset")).clicked() {
                     self.filters.brightness = 0.0;
                     self.filters.contrast = 1.0;
                     self.filters.gamma = 1.0;
                 }
             });
+            ui.separator();
+            if language_menu(ui, &mut self.store.language) {
+                self.dirty = true;
+            }
         });
         if let Some(a) = act {
             self.act(ui.ctx(), a);
@@ -753,12 +776,9 @@ impl App {
         let Some(book) = &self.book else {
             ui.centered_and_justified(|ui| {
                 ui.label(
-                    egui::RichText::new(
-                        "폴더, 이미지, ZIP/CBZ 파일을 끌어다 놓거나 Ctrl+O 로 여세요\n\
-                         ←/→ 넘기기 · D 양면 · R 우→좌 · C 표지 단독 · S 이 페이지 단독 · Q 고화질 · F 전체화면 · Tab UI",
-                    )
-                    .size(16.0)
-                    .color(Color32::GRAY),
+                    egui::RichText::new(format!("{}\n{}", t("welcome"), t("welcome.keys")))
+                        .size(16.0)
+                        .color(Color32::GRAY),
                 );
             });
             return;
@@ -810,7 +830,7 @@ impl App {
                     egui::StrokeKind::Inside,
                 );
                 let msg = match &book.failed[*p] {
-                    Some(e) => format!("읽기 실패\n{}\n{e}", book.src.page_name(*p)),
+                    Some(e) => tf("err.read_failed", &[book.src.page_name(*p), e]),
                     None => "…".to_string(),
                 };
                 painter.text(
@@ -909,5 +929,38 @@ impl eframe::App for App {
 
     fn on_exit(&mut self) {
         self.save_book();
+    }
+}
+
+/// Language picker, shown at the end of the menu bar in every mode.
+/// Returns true if the language changed.
+fn language_menu(ui: &mut egui::Ui, language: &mut Option<String>) -> bool {
+    let mut choice: Option<Option<String>> = None;
+    ui.menu_button(format!("🌐 {}", i18n::current().native), |ui| {
+        let sys = i18n::LANGS[i18n::system_lang()].native;
+        if ui
+            .selectable_label(language.is_none(), tf("lang.system", &[sys]))
+            .clicked()
+        {
+            choice = Some(None);
+        }
+        ui.separator();
+        for l in i18n::LANGS {
+            let on = language.as_deref() == Some(l.code);
+            if ui.selectable_label(on, l.native).clicked() {
+                choice = Some(Some(l.code.to_string()));
+            }
+        }
+    })
+    .response
+    .on_hover_text(t("menu.language"));
+    match choice {
+        Some(c) => {
+            i18n::set_language(c.as_deref());
+            *language = c;
+            ui.ctx().request_repaint();
+            true
+        }
+        None => false,
     }
 }

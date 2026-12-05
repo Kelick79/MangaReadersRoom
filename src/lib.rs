@@ -4,6 +4,7 @@
 //! without a window lives here.
 
 pub mod decode;
+pub mod i18n;
 pub mod layout;
 pub mod settings;
 pub mod source;

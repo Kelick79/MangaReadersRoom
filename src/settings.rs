@@ -99,6 +99,9 @@ pub struct Store {
     pub sharpen: f32,
     #[serde(default)]
     pub text_style: TextStyle,
+    /// UI language code; `None` follows the OS language.
+    #[serde(default)]
+    pub language: Option<String>,
     pub books: HashMap<String, BookState>,
     #[serde(skip)]
     path: PathBuf,

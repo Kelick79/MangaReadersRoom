@@ -1489,6 +1489,7 @@ dependencies = [
  "rfd",
  "serde",
  "serde_json",
+ "sys-locale",
  "zip",
 ]
 

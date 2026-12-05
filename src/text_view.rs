@@ -147,7 +147,8 @@ fn candidates(font: TextFont) -> &'static [(&'static str, u32)] {
 pub fn install_font(ctx: &egui::Context, style: &TextStyle) -> String {
     let mut defs = FontDefinitions::default();
     let mut chain: Vec<String> = Vec::new();
-    let mut used = "기본 글꼴".to_string();
+    let default_name = manga_readers_room::i18n::t("txt.default_font");
+    let mut used = default_name.to_string();
 
     let mut try_load = |path: &Path, index: u32, defs: &mut FontDefinitions| -> bool {
         match std::fs::read(path) {
@@ -173,7 +174,7 @@ pub fn install_font(ctx: &egui::Context, style: &TextStyle) -> String {
     // Korean font first, then a Japanese one, so mixed text gets matching glyphs.
     for (path, index) in candidates(style.font) {
         let p = Path::new(path);
-        if p.exists() && try_load(p, *index, &mut defs) && used == "기본 글꼴" {
+        if p.exists() && try_load(p, *index, &mut defs) && used == default_name {
             used = p
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
@@ -569,15 +570,13 @@ fn layout_page(
 pub fn toc(ctx: &egui::Context, book: &mut TextBook) -> Option<usize> {
     let mut jump = None;
     let mut open = book.show_toc;
-    egui::Window::new("목차")
+    egui::Window::new(manga_readers_room::i18n::t("txt.toc_title"))
         .open(&mut open)
         .default_width(320.0)
         .default_height(480.0)
         .show(ctx, |ui| {
             if book.doc.chapters.is_empty() {
-                ui.label(
-                    "장 제목을 찾지 못했습니다.\n(제1장, 1화, 第一章, 프롤로그 같은 줄을 찾습니다)",
-                );
+                ui.label(manga_readers_room::i18n::t("txt.toc_empty"));
             }
             let cur = book.doc.chapter_at(book.pos.0).map(|c| c.para);
             egui::ScrollArea::vertical().show(ui, |ui| {
