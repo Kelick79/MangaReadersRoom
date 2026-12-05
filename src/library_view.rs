@@ -540,6 +540,18 @@ impl LibraryView {
                         );
                     });
                 }
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                    ui.label(
+                        egui::RichText::new(concat!(
+                            "v",
+                            env!("CARGO_PKG_VERSION"),
+                            " · ",
+                            env!("CARGO_PKG_AUTHORS")
+                        ))
+                        .color(l.dim)
+                        .size(11.0),
+                    );
+                });
             });
 
         // ---------------- main

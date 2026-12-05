@@ -3,7 +3,7 @@
 param(
   [string]$IdentityName = "MangaReadersRoom.Dev",
   [string]$Publisher = "CN=MangaReadersRoom-Dev",
-  [string]$PublisherDisplayName = "MangaReadersRoom"
+  [string]$PublisherDisplayName = "Kelick - Directed by Human"
 )
 $ErrorActionPreference = "Stop"
 $root = Resolve-Path "$PSScriptRoot\..\.."

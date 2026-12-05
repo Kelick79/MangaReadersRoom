@@ -72,7 +72,7 @@ jobs:
         env:
           ID_NAME: ${{ vars.MSIX_IDENTITY_NAME || 'MangaReadersRoom.Dev' }}
           PUBLISHER: ${{ vars.MSIX_PUBLISHER || 'CN=MangaReadersRoom-Dev' }}
-          PUBLISHER_NAME: ${{ vars.MSIX_PUBLISHER_DISPLAY_NAME || 'MangaReadersRoom' }}
+          PUBLISHER_NAME: ${{ vars.MSIX_PUBLISHER_DISPLAY_NAME || 'Kelick - Directed by Human' }}
         run: |
           Remove-Item dist -Recurse -Force
           pwsh packaging/msix/build-msix.ps1 -IdentityName $env:ID_NAME -Publisher $env:PUBLISHER -PublisherDisplayName $env:PUBLISHER_NAME

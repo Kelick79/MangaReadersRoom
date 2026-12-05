@@ -33,7 +33,7 @@
 3. **제품 관리 → 제품 ID**에 나오는 세 값을 GitHub 저장소의 **Settings → Secrets and variables → Actions → Variables**에 넣습니다.
    - `MSIX_IDENTITY_NAME` = Package/Identity/Name
    - `MSIX_PUBLISHER` = Package/Identity/Publisher (`CN=...`)
-   - `MSIX_PUBLISHER_DISPLAY_NAME` = Package/Properties/PublisherDisplayName
+   - `MSIX_PUBLISHER_DISPLAY_NAME` = Package/Properties/PublisherDisplayName. 앱에 보이는 만든 사람 이름은 "Kelick - Directed by Human"로 통일합니다. Partner Center 계정의 게시자 표시 이름도 이 이름으로 맞춰야 스토어 검사를 통과합니다.
 4. CI를 다시 돌리면 그 값으로 만든 `.msix`가 아티팩트로 나옵니다. 값을 넣지 않으면 테스트용 임시 값으로 만들어지는데, 그 패키지는 Store가 받아주지 않습니다.
 5. 제출 화면에서 채울 것: 가격(예: 0.99달러, 원하면 무료 체험 기간), 판매할 국가, 연령 등급 설문, 언어별 설명, 스크린샷(최소 1장), 패키지 업로드.
 6. 인증 심사를 통과하면 게시됩니다.

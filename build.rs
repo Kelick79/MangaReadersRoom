@@ -6,6 +6,10 @@ fn main() {
     {
         let mut res = winresource::WindowsResource::new();
         res.set_icon("packaging/icons/app.ico");
+        res.set("ProductName", "MangaReadersRoom");
+        res.set("FileDescription", "MangaReadersRoom");
+        res.set("CompanyName", "Kelick - Directed by Human");
+        res.set("LegalCopyright", "© 2026 Kelick - Directed by Human");
         if let Err(e) = res.compile() {
             println!("cargo:warning=could not embed the exe icon: {e}");
         }

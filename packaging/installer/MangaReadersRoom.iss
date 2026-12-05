@@ -1,4 +1,4 @@
-; MangaReadersRoom installer (Inno Setup 6.3+ / 7)
+﻿; MangaReadersRoom installer (Inno Setup 6.3+ / 7)
 ;
 ; * Installs per user, without admin rights, to %LOCALAPPDATA%\Programs\MangaReadersRoom
 ;   (an "all users" install is offered only if the user asks for it).
@@ -22,7 +22,12 @@ AppId={{8F3C2A51-6B2E-4C1D-9A7E-3D5B1F0C9E42}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
-AppPublisher={#AppName}
+AppPublisher=Kelick - Directed by Human
+AppCopyright=© 2026 Kelick - Directed by Human
+VersionInfoCompany=Kelick - Directed by Human
+VersionInfoCopyright=© 2026 Kelick - Directed by Human
+VersionInfoProductName={#AppName}
+VersionInfoVersion={#AppVersion}
 AppPublisherURL=https://github.com/Kelick79/MangaReadersRoom
 DefaultDirName={autopf}\{#AppName}
 DisableProgramGroupPage=yes
