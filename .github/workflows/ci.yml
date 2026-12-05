@@ -39,3 +39,16 @@ jobs:
         with:
           name: MangaReadersRoom-windows-x64-portable
           path: dist/
+      - name: Build MSIX for the Microsoft Store
+        shell: pwsh
+        env:
+          ID_NAME: ${{ vars.MSIX_IDENTITY_NAME || 'MangaReadersRoom.Dev' }}
+          PUBLISHER: ${{ vars.MSIX_PUBLISHER || 'CN=MangaReadersRoom-Dev' }}
+          PUBLISHER_NAME: ${{ vars.MSIX_PUBLISHER_DISPLAY_NAME || 'MangaReadersRoom' }}
+        run: |
+          Remove-Item dist -Recurse -Force
+          pwsh packaging/msix/build-msix.ps1 -IdentityName $env:ID_NAME -Publisher $env:PUBLISHER -PublisherDisplayName $env:PUBLISHER_NAME
+      - uses: actions/upload-artifact@v6
+        with:
+          name: MangaReadersRoom-windows-x64-msix
+          path: dist/*.msix

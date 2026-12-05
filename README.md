@@ -39,6 +39,14 @@ cargo test --lib
 
 Windows용 포터블 exe는 GitHub Actions의 `windows` 작업이 만들어 아티팩트로 올립니다.
 
+## Microsoft Store
+
+MSIX 패키지와 Store 등록 절차는 [docs/STORE.md](docs/STORE.md)에 있습니다.
+
+## 언어
+
+영어(기본), 한국어, 日本語, 简体中文, 繁體中文, Español, Português (Brasil), Français, Deutsch, Русский. OS 언어를 따라가고, 메뉴 막대 끝의 🌐에서 바꿀 수 있습니다. 번역은 `locales/*.txt`에서 고칩니다.
+
 ## 데이터 위치
 
 - exe 옆에 `portable.txt`가 있으면 `<exe 폴더>\data`

@@ -16,7 +16,13 @@ fn main() -> eframe::Result {
             .with_title("MangaReadersRoom")
             .with_inner_size([1280.0, 900.0])
             .with_min_inner_size([400.0, 300.0])
-            .with_drag_and_drop(true),
+            .with_drag_and_drop(true)
+            .with_icon(
+                eframe::icon_data::from_png_bytes(include_bytes!(
+                    "../packaging/icons/icon-256.png"
+                ))
+                .unwrap_or_default(),
+            ),
         ..Default::default()
     };
     eframe::run_native(
