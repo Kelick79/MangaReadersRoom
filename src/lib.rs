@@ -1,0 +1,9 @@
+//! MangaReadersRoom core library.
+//!
+//! The UI binary (`src/main.rs`) is a thin shell; everything that can be tested
+//! without a window lives here.
+
+pub mod decode;
+pub mod layout;
+pub mod settings;
+pub mod source;

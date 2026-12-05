@@ -1,0 +1,624 @@
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use eframe::egui::{self, Color32, Key, Rect};
+use eframe::egui_wgpu;
+
+use manga_readers_room::decode::{Decoder, Event};
+use manga_readers_room::layout::{Layout, LayoutOpts, ViewMode};
+use manga_readers_room::settings::{BookState, Store};
+use manga_readers_room::source::{self, PageSource};
+
+use crate::gpu::{self, Filters, PageRenderer};
+
+/// Keep at most this much page texture data on the GPU.
+const GPU_BUDGET: usize = 768 * 1024 * 1024;
+/// How many spreads ahead / behind to prefetch.
+const AHEAD: isize = 3;
+const BEHIND: isize = 1;
+
+struct Book {
+    src: Arc<dyn PageSource>,
+    generation: u64,
+    sizes: Vec<Option<(u32, u32)>>,
+    failed: Vec<Option<String>>,
+    opts: LayoutOpts,
+    layout: Layout,
+    page: usize,
+}
+
+pub struct App {
+    rs: egui_wgpu::RenderState,
+    decoder: Decoder,
+    store: Store,
+    book: Option<Book>,
+    filters: Filters,
+    show_ui: bool,
+    error: Option<String>,
+    last_save: Instant,
+    dirty: bool,
+    turned_at: Option<Instant>,
+    wheel_acc: f32,
+}
+
+impl App {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        initial: Option<PathBuf>,
+    ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        let rs = cc
+            .wgpu_render_state
+            .clone()
+            .ok_or("wgpu 렌더러를 초기화하지 못했습니다")?;
+        PageRenderer::install(&rs);
+        let max_dim = rs.device.limits().max_texture_dimension_2d;
+        let ctx = cc.egui_ctx.clone();
+        let decoder = Decoder::new(max_dim, move || ctx.request_repaint());
+        let store = Store::load();
+        // On a software rasterizer (VM, remote desktop without GPU) the 8x8-tap shader is
+        // too slow, so start in bilinear mode there. The user can still press Q.
+        let software = rs.adapter.get_info().device_type == eframe::wgpu::DeviceType::Cpu;
+        let filters = Filters {
+            high_quality: store.high_quality && !software,
+            sharpen: store.sharpen,
+            brightness: 0.0,
+            contrast: 1.0,
+            gamma: 1.0,
+        };
+        let mut app = Self {
+            rs,
+            decoder,
+            store,
+            book: None,
+            filters,
+            show_ui: true,
+            error: None,
+            last_save: Instant::now(),
+            dirty: false,
+            turned_at: None,
+            wheel_acc: 0.0,
+        };
+        if let Some(p) = initial {
+            app.open(&p);
+        }
+        Ok(app)
+    }
+
+    fn open(&mut self, path: &Path) {
+        self.save_book();
+        match source::open(path) {
+            Ok((src, start)) if !src.is_empty() => {
+                let src: Arc<dyn PageSource> = Arc::from(src);
+                let key = Store::key(src.id());
+                let saved = self.store.books.get(&key).cloned();
+                let opts = saved
+                    .as_ref()
+                    .map(|b| b.layout.clone())
+                    .unwrap_or_else(|| self.store.default_layout.clone());
+                let page = if start > 0 {
+                    start
+                } else {
+                    saved.map(|b| b.page).unwrap_or(0).min(src.len() - 1)
+                };
+                let generation = self.decoder.set_source(src.clone());
+                if let Some(pr) = self
+                    .rs
+                    .renderer
+                    .write()
+                    .callback_resources
+                    .get_mut::<PageRenderer>()
+                {
+                    pr.pages.clear();
+                }
+                let n = src.len();
+                let sizes = vec![None; n];
+                let layout = Layout::compute(&sizes, &opts);
+                self.book = Some(Book {
+                    src,
+                    generation,
+                    sizes,
+                    failed: vec![None; n],
+                    opts,
+                    layout,
+                    page,
+                });
+                self.error = None;
+                self.dirty = true;
+            }
+            Ok(_) => self.error = Some(format!("이미지가 없습니다: {}", path.display())),
+            Err(e) => self.error = Some(e.to_string()),
+        }
+    }
+
+    fn save_book(&mut self) {
+        if let Some(b) = &self.book {
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            self.store.books.insert(
+                Store::key(b.src.id()),
+                BookState {
+                    page: b.page,
+                    page_count: b.src.len(),
+                    layout: b.opts.clone(),
+                    last_opened: now,
+                },
+            );
+        }
+        self.store.high_quality = self.filters.high_quality;
+        self.store.sharpen = self.filters.sharpen;
+        self.store.save();
+        self.dirty = false;
+        self.last_save = Instant::now();
+    }
+
+    fn pump_events(&mut self) {
+        let mut relayout = false;
+        while let Ok(ev) = self.decoder.events.try_recv() {
+            let Some(book) = &mut self.book else { continue };
+            match ev {
+                Event::Size {
+                    generation,
+                    index,
+                    size,
+                } if generation == book.generation => {
+                    book.sizes[index] = Some(size);
+                    relayout = true;
+                }
+                Event::Decoded(page) if page.generation == book.generation => {
+                    if book.sizes[page.index].is_none() {
+                        book.sizes[page.index] = Some(page.orig_size);
+                        relayout = true;
+                    }
+                    let (device, queue) = (self.rs.device.clone(), self.rs.queue.clone());
+                    self.rs
+                        .renderer
+                        .write()
+                        .callback_resources
+                        .get_mut::<PageRenderer>()
+                        .unwrap()
+                        .upload(&device, &queue, &page);
+                }
+                Event::Failed {
+                    generation,
+                    index,
+                    error,
+                } if generation == book.generation => {
+                    book.failed[index] = Some(error);
+                }
+                _ => {}
+            }
+        }
+        if relayout && let Some(b) = &mut self.book {
+            b.layout = Layout::compute(&b.sizes, &b.opts);
+        }
+    }
+
+    /// Ask the decoder for the current spread first, then neighbours; evict far pages.
+    fn schedule(&mut self) {
+        let Some(book) = &self.book else { return };
+        let cur = book.layout.spread_of(book.page) as isize;
+        let mut order: Vec<usize> = Vec::new();
+        let mut push_spread = |s: isize| {
+            if s >= 0 && (s as usize) < book.layout.len() {
+                order.extend(book.layout.spreads[s as usize].pages());
+            }
+        };
+        push_spread(cur);
+        for d in 1..=AHEAD.max(BEHIND) {
+            if d <= AHEAD {
+                push_spread(cur + d);
+            }
+            if d <= BEHIND {
+                push_spread(cur - d);
+            }
+        }
+        let failed = &book.failed;
+        let page = book.page;
+        let mut r = self.rs.renderer.write();
+        let pr = r.callback_resources.get_mut::<PageRenderer>().unwrap();
+        let wanted: Vec<usize> = order
+            .iter()
+            .copied()
+            .filter(|p| !pr.pages.contains_key(p) && failed[*p].is_none())
+            .collect();
+        // Evict farthest-from-current pages that are outside the prefetch window.
+        let mut total: usize = pr.pages.values().map(|p| p.bytes).sum();
+        if total > GPU_BUDGET {
+            let mut keys: Vec<usize> = pr
+                .pages
+                .keys()
+                .copied()
+                .filter(|k| !order.contains(k))
+                .collect();
+            keys.sort_by_key(|k| std::cmp::Reverse(k.abs_diff(page)));
+            for k in keys {
+                if total <= GPU_BUDGET {
+                    break;
+                }
+                if let Some(p) = pr.pages.remove(&k) {
+                    total -= p.bytes;
+                }
+            }
+        }
+        drop(r);
+        self.decoder.request(wanted);
+    }
+
+    fn go(&mut self, delta: isize) {
+        if let Some(b) = &mut self.book {
+            let p = b.layout.step(b.page, delta);
+            if p != b.page {
+                b.page = p;
+                self.dirty = true;
+                self.turned_at = Some(Instant::now());
+            }
+        }
+    }
+
+    fn go_to(&mut self, page: usize) {
+        if let Some(b) = &mut self.book {
+            let p = page.min(b.src.len().saturating_sub(1));
+            b.page = b.layout.spreads[b.layout.spread_of(p)].first;
+            self.dirty = true;
+        }
+    }
+
+    fn update_layout(&mut self, f: impl FnOnce(&mut LayoutOpts, usize)) {
+        if let Some(b) = &mut self.book {
+            f(&mut b.opts, b.page);
+            b.layout = Layout::compute(&b.sizes, &b.opts);
+            b.page = b.layout.spreads[b.layout.spread_of(b.page)].first;
+            self.store.default_layout = LayoutOpts {
+                forced_single: Default::default(),
+                ..b.opts.clone()
+            };
+            self.dirty = true;
+        }
+    }
+
+    fn handle_input(&mut self, ctx: &egui::Context) {
+        if ctx.egui_wants_keyboard_input() {
+            return;
+        }
+        let rtl = self.book.as_ref().map(|b| b.opts.rtl).unwrap_or(false);
+        // In RTL books the "next" arrow points left, like turning a real manga page.
+        let (left, right) = if rtl { (1, -1) } else { (-1, 1) };
+        let mut nav = 0isize;
+        let mut actions = Vec::new();
+        let mut wheel = self.wheel_acc;
+        ctx.input(|i| {
+            for ev in &i.events {
+                if let egui::Event::MouseWheel { unit, delta, .. } = ev {
+                    // A wheel notch turns one spread; trackpads send many small deltas,
+                    // so those are accumulated first.
+                    let step = match unit {
+                        egui::MouseWheelUnit::Point => 80.0,
+                        _ => 1.0,
+                    };
+                    wheel += delta.y / step;
+                }
+                if let egui::Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } = ev
+                {
+                    match key {
+                        Key::ArrowLeft => nav += left,
+                        Key::ArrowRight => nav += right,
+                        Key::ArrowDown | Key::PageDown | Key::Space => nav += 1,
+                        Key::ArrowUp | Key::PageUp | Key::Backspace => nav -= 1,
+                        Key::Home => actions.push(Action::First),
+                        Key::End => actions.push(Action::Last),
+                        Key::D => actions.push(Action::ToggleDouble),
+                        Key::R => actions.push(Action::ToggleRtl),
+                        Key::C => actions.push(Action::ToggleCover),
+                        Key::S => actions.push(Action::ToggleForcedSingle),
+                        Key::Q => actions.push(Action::ToggleQuality),
+                        Key::Tab => actions.push(Action::ToggleUi),
+                        Key::F | Key::F11 => actions.push(Action::Fullscreen),
+                        Key::Enter if modifiers.alt => actions.push(Action::Fullscreen),
+                        Key::Escape => actions.push(Action::ExitFullscreen),
+                        Key::O if modifiers.command => actions.push(Action::OpenFile),
+                        _ => {}
+                    }
+                }
+            }
+            for f in &i.raw.dropped_files {
+                actions.push(Action::Open(f.path().to_path_buf()));
+            }
+        });
+        let notches = wheel.trunc();
+        self.wheel_acc = wheel - notches;
+        nav -= notches as isize;
+        if nav != 0 {
+            self.go(nav);
+        }
+        for a in actions {
+            self.act(ctx, a);
+        }
+    }
+
+    fn act(&mut self, ctx: &egui::Context, a: Action) {
+        match a {
+            Action::First => self.go_to(0),
+            Action::Last => self.go_to(usize::MAX),
+            Action::ToggleDouble => self.update_layout(|o, _| {
+                o.mode = if o.mode == ViewMode::Double {
+                    ViewMode::Single
+                } else {
+                    ViewMode::Double
+                }
+            }),
+            Action::ToggleRtl => self.update_layout(|o, _| o.rtl = !o.rtl),
+            Action::ToggleCover => self.update_layout(|o, _| o.cover_alone = !o.cover_alone),
+            Action::ToggleForcedSingle => self.update_layout(|o, page| {
+                if !o.forced_single.remove(&page) {
+                    o.forced_single.insert(page);
+                }
+            }),
+            Action::ToggleQuality => {
+                self.filters.high_quality = !self.filters.high_quality;
+                self.dirty = true;
+            }
+            Action::ToggleUi => self.show_ui = !self.show_ui,
+            Action::Fullscreen => {
+                let fs = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!fs));
+            }
+            Action::ExitFullscreen => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false))
+            }
+            Action::OpenFile => {
+                if let Some(p) = rfd::FileDialog::new()
+                    .add_filter(
+                        "책",
+                        &["zip", "cbz", "jpg", "jpeg", "png", "webp", "gif", "bmp"],
+                    )
+                    .pick_file()
+                {
+                    self.open(&p);
+                }
+            }
+            Action::OpenFolder => {
+                if let Some(p) = rfd::FileDialog::new().pick_folder() {
+                    self.open(&p);
+                }
+            }
+            Action::Open(p) => self.open(&p),
+        }
+    }
+
+    fn top_bar(&mut self, ui: &mut egui::Ui) {
+        let mut act = None;
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("📂 파일").on_hover_text("Ctrl+O").clicked() {
+                act = Some(Action::OpenFile);
+            }
+            if ui.button("📁 폴더").clicked() {
+                act = Some(Action::OpenFolder);
+            }
+            ui.separator();
+            if let Some(b) = &self.book {
+                let o = &b.opts;
+                if ui
+                    .selectable_label(o.mode == ViewMode::Double, "양면 (D)")
+                    .clicked()
+                {
+                    act = Some(Action::ToggleDouble);
+                }
+                if ui.selectable_label(o.rtl, "우→좌 (R)").clicked() {
+                    act = Some(Action::ToggleRtl);
+                }
+                if ui
+                    .selectable_label(o.cover_alone, "표지 단독 (C)")
+                    .on_hover_text("끄면 모든 짝이 한 칸 밀립니다")
+                    .clicked()
+                {
+                    act = Some(Action::ToggleCover);
+                }
+                let forced = o.forced_single.contains(&b.page);
+                if ui
+                    .selectable_label(forced, "이 페이지 단독 (S)")
+                    .on_hover_text(
+                        "중간에 페이지가 빠져 짝이 어긋날 때: 여기서부터 짝을 다시 맞춥니다",
+                    )
+                    .clicked()
+                {
+                    act = Some(Action::ToggleForcedSingle);
+                }
+                ui.separator();
+            }
+            if ui
+                .selectable_label(self.filters.high_quality, "고화질 (Q)")
+                .on_hover_text("켜짐: Lanczos(선형광) + 언샤프 / 꺼짐: 바이리니어")
+                .clicked()
+            {
+                act = Some(Action::ToggleQuality);
+            }
+            ui.add_enabled(
+                self.filters.high_quality,
+                egui::Slider::new(&mut self.filters.sharpen, 0.0..=1.0).text("샤픈"),
+            );
+            ui.menu_button("보정", |ui| {
+                ui.add(egui::Slider::new(&mut self.filters.brightness, -0.3..=0.3).text("밝기"));
+                ui.add(egui::Slider::new(&mut self.filters.contrast, 0.5..=1.8).text("대비"));
+                ui.add(egui::Slider::new(&mut self.filters.gamma, 0.5..=2.0).text("감마"));
+                if ui.button("초기화").clicked() {
+                    self.filters.brightness = 0.0;
+                    self.filters.contrast = 1.0;
+                    self.filters.gamma = 1.0;
+                }
+            });
+        });
+        if let Some(a) = act {
+            self.act(ui.ctx(), a);
+        }
+    }
+
+    fn bottom_bar(&mut self, ui: &mut egui::Ui) {
+        let Some(b) = &self.book else { return };
+        let n = b.src.len();
+        let mut page = b.page + 1;
+        let title = b.src.title();
+        let name = b.src.page_name(b.page).to_string();
+        let resp = ui
+            .horizontal(|ui| {
+                ui.label(title);
+                ui.separator();
+                let r =
+                    ui.add(egui::Slider::new(&mut page, 1..=n.max(1)).suffix(format!(" / {n}")));
+                ui.weak(name);
+                r
+            })
+            .inner;
+        if resp.changed() {
+            self.go_to(page - 1);
+        }
+    }
+
+    fn draw_pages(&mut self, ui: &mut egui::Ui) {
+        let full = ui.max_rect();
+        ui.painter().rect_filled(full, 0.0, Color32::from_gray(18));
+        let Some(book) = &self.book else {
+            ui.centered_and_justified(|ui| {
+                ui.label(
+                    egui::RichText::new(
+                        "폴더, 이미지, ZIP/CBZ 파일을 끌어다 놓거나 Ctrl+O 로 여세요\n\
+                         ←/→ 넘기기 · D 양면 · R 우→좌 · C 표지 단독 · S 이 페이지 단독 · Q 고화질 · F 전체화면 · Tab UI",
+                    )
+                    .size(16.0)
+                    .color(Color32::GRAY),
+                );
+            });
+            return;
+        };
+        if let Some(e) = &self.error {
+            ui.colored_label(Color32::LIGHT_RED, e);
+        }
+
+        // Click left/right half to turn pages (direction follows reading order).
+        let resp = ui.interact(full, ui.scope_id().with("pages"), egui::Sense::click());
+
+        let spread = book.layout.spreads[book.layout.spread_of(book.page)];
+        let (l, r) = spread.screen_order(book.opts.rtl);
+        let aspect = |p: usize| {
+            book.sizes[p]
+                .map(|(w, h)| w as f32 / h as f32)
+                .unwrap_or(0.7)
+        };
+        let slots: Vec<(usize, f32)> = [l, r]
+            .into_iter()
+            .flatten()
+            .map(|p| (p, aspect(p)))
+            .collect();
+        // Fit the whole spread on screen, pages share a common height.
+        let total_aspect: f32 = slots.iter().map(|s| s.1).sum();
+        let h = full.height().min(full.width() / total_aspect);
+        let w_total = h * total_aspect;
+        let ppp = ui.ctx().pixels_per_point();
+        let snap = |v: f32| (v * ppp).round() / ppp;
+        let mut x = full.center().x - w_total / 2.0;
+        let y = full.center().y - h / 2.0;
+
+        let painter = ui.painter_at(full);
+        let renderer = self.rs.renderer.read();
+        let pr = renderer.callback_resources.get::<PageRenderer>().unwrap();
+        for (p, a) in &slots {
+            let w = h * a;
+            let rect = Rect::from_min_max(
+                egui::pos2(snap(x), snap(y)),
+                egui::pos2(snap(x + w), snap(y + h)),
+            );
+            if let Some(g) = pr.pages.get(p) {
+                gpu::paint_page(&painter, rect, ppp, *p, g, self.filters);
+            } else {
+                painter.rect_stroke(
+                    rect,
+                    0.0,
+                    (1.0, Color32::from_gray(50)),
+                    egui::StrokeKind::Inside,
+                );
+                let msg = match &book.failed[*p] {
+                    Some(e) => format!("읽기 실패\n{}\n{e}", book.src.page_name(*p)),
+                    None => "…".to_string(),
+                };
+                painter.text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    msg,
+                    egui::FontId::proportional(14.0),
+                    Color32::GRAY,
+                );
+            }
+            x += w;
+        }
+        drop(renderer);
+
+        if resp.clicked()
+            && let Some(pos) = resp.interact_pointer_pos()
+        {
+            let left_half = pos.x < full.center().x;
+            let rtl = book.opts.rtl;
+            self.go(if left_half == rtl { 1 } else { -1 });
+        }
+    }
+}
+
+enum Action {
+    First,
+    Last,
+    ToggleDouble,
+    ToggleRtl,
+    ToggleCover,
+    ToggleForcedSingle,
+    ToggleQuality,
+    ToggleUi,
+    Fullscreen,
+    ExitFullscreen,
+    OpenFile,
+    OpenFolder,
+    Open(PathBuf),
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.pump_events();
+        self.handle_input(&ctx);
+        self.schedule();
+
+        if let Some(b) = &self.book {
+            let title = format!(
+                "{} — {}/{} — MangaReadersRoom",
+                b.src.title(),
+                b.page + 1,
+                b.src.len()
+            );
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
+        }
+
+        if self.show_ui {
+            egui::Panel::top("top").show(ui, |ui| self.top_bar(ui));
+            egui::Panel::bottom("bottom").show(ui, |ui| self.bottom_bar(ui));
+        }
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE)
+            .show(ui, |ui| self.draw_pages(ui));
+
+        if self.dirty && self.last_save.elapsed() > Duration::from_secs(3) {
+            self.save_book();
+        }
+        if let Some(t) = self.turned_at.take() {
+            log::debug!("page turn handled in {:?}", t.elapsed());
+        }
+    }
+
+    fn on_exit(&mut self) {
+        self.save_book();
+    }
+}

@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo test --lib
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo test --lib
+      - run: cargo build --release
+      - name: Check the exe has no VC++ runtime dependency
+        shell: pwsh
+        run: |
+          $dumpbin = Get-ChildItem "C:\Program Files\Microsoft Visual Studio" -Recurse -Filter dumpbin.exe -ErrorAction SilentlyContinue | Where-Object FullName -match 'Hostx64\\x64' | Select-Object -First 1
+          $deps = & $dumpbin.FullName /dependents target\release\mrr.exe
+          $deps
+          if ($deps -match 'VCRUNTIME|MSVCP') { throw "exe depends on the VC++ redistributable" }
+      - name: Package portable zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item target\release\mrr.exe dist\MangaReadersRoom.exe
+          "Delete this file to store settings in %APPDATA% instead of next to the exe." | Out-File dist\portable.txt
+          Get-Item dist\MangaReadersRoom.exe | Select-Object Name, Length
+      - uses: actions/upload-artifact@v6
+        with:
+          name: MangaReadersRoom-windows-x64-portable
+          path: dist/

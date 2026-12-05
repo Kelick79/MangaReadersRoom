@@ -1,0 +1,26 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod app;
+mod gpu;
+
+use eframe::egui;
+
+fn main() -> eframe::Result {
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
+    let initial = std::env::args_os().nth(1).map(std::path::PathBuf::from);
+
+    let options = eframe::NativeOptions {
+        renderer: eframe::Renderer::Wgpu,
+        viewport: egui::ViewportBuilder::default()
+            .with_title("MangaReadersRoom")
+            .with_inner_size([1280.0, 900.0])
+            .with_min_inner_size([400.0, 300.0])
+            .with_drag_and_drop(true),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "MangaReadersRoom",
+        options,
+        Box::new(move |cc| Ok(Box::new(app::App::new(cc, initial)?))),
+    )
+}
