@@ -32,6 +32,10 @@ pub struct Look {
     pub shelf: Color32,
     pub card: Color32,
     pub track: Color32,
+    /// The chosen segment of a segmented control.
+    pub raised: Color32,
+    /// Floating reading bars.
+    pub glass: Color32,
 }
 
 pub fn look(dark: bool) -> Look {
@@ -47,6 +51,8 @@ pub fn look(dark: bool) -> Look {
             shelf: Color32::from_rgb(0x3A, 0x2F, 0x2A),
             card: Color32::from_rgb(0x25, 0x22, 0x34),
             track: Color32::from_rgb(0x3A, 0x35, 0x50),
+            raised: Color32::from_rgb(0x34, 0x30, 0x44),
+            glass: Color32::from_rgba_unmultiplied(0x1C, 0x1B, 0x25, 246),
         }
     } else {
         Look {
@@ -54,12 +60,16 @@ pub fn look(dark: bool) -> Look {
             panel: Color32::from_rgb(0xEB, 0xE3, 0xD3),
             panel2: Color32::from_rgb(0xDF, 0xD4, 0xBF),
             ink: Color32::from_rgb(0x2D, 0x26, 0x20),
-            dim: Color32::from_rgb(0x8A, 0x7D, 0x6C),
+            // 4.7:1 on the panel (the old #8A7D6C was 3.2:1, too faint for small text)
+            dim: Color32::from_rgb(0x6E, 0x62, 0x52),
             line: Color32::from_rgb(0xD8, 0xCC, 0xB6),
-            accent: Color32::from_rgb(0xD9, 0x45, 0x4E),
+            // white text on it: 5.3:1
+            accent: Color32::from_rgb(0xC2, 0x3B, 0x44),
             shelf: Color32::from_rgb(0x9A, 0x72, 0x4C),
             card: Color32::from_rgb(0xFA, 0xF6, 0xEE),
             track: Color32::from_rgb(0xDD, 0xD2, 0xBF),
+            raised: Color32::WHITE,
+            glass: Color32::from_rgba_unmultiplied(0xFB, 0xF7, 0xEF, 246),
         }
     }
 }
@@ -73,7 +83,8 @@ pub fn visuals(dark: bool) -> egui::Visuals {
         egui::Visuals::light()
     };
     v.panel_fill = l.panel;
-    v.window_fill = l.panel;
+    // Windows and menus float one step above the page: lighter by day, the panel at night.
+    v.window_fill = if dark { l.panel } else { l.card };
     v.extreme_bg_color = l.panel2;
     v.faint_bg_color = l.panel2;
     v.selection.bg_fill = l.accent.gamma_multiply(0.85);
@@ -95,6 +106,8 @@ pub fn visuals(dark: bool) -> egui::Visuals {
     v.widgets.hovered.weak_bg_fill = l.line;
     v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, l.line);
     v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, l.ink);
+    v.window_stroke = Stroke::new(1.0, l.line);
+    v.slider_trailing_fill = true;
     v
 }
 

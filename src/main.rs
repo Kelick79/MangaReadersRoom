@@ -5,6 +5,7 @@ mod gpu;
 mod library_view;
 mod settings_view;
 mod text_view;
+mod ui_kit;
 
 use eframe::egui;
 

@@ -18,6 +18,7 @@ use crate::gpu::{self, Filters, PageRenderer};
 use crate::library_view::{self, Background, LibraryView};
 use crate::settings_view::{self, SettingsUi};
 use crate::text_view::{self, TextBook};
+use crate::ui_kit;
 use manga_readers_room::i18n::{self, t, tf};
 use manga_readers_room::library::Kind;
 use manga_readers_room::settings::UiTheme;
@@ -79,7 +80,9 @@ pub struct App {
     view: View,
     lib: LibraryView,
     bg: Background,
-    applied_theme: Option<UiTheme>,
+    applied_theme: Option<(UiTheme, Option<bool>)>,
+    /// The library's light/dark state, remembered for "theme" backdrops while reading.
+    lib_dark: bool,
     max_dim: u32,
     view_rect: Rect,
     last_turn: Instant,
@@ -144,6 +147,7 @@ impl App {
             lib: LibraryView::new(),
             bg,
             applied_theme: None,
+            lib_dark: cc.egui_ctx.theme() == egui::Theme::Dark,
             max_dim,
             view_rect: Rect::from_min_size(egui::Pos2::ZERO, Vec2::splat(800.0)),
             last_turn: Instant::now(),
@@ -853,132 +857,157 @@ impl App {
     }
 
     fn text_top_bar(&mut self, ui: &mut egui::Ui) {
-        let mut act = None;
-        let st = &mut self.store.text_style;
-        let language = &mut self.store.language;
-        let mut lang_changed = false;
-        let before = st.clone();
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .button(format!("📚 {}", t("lib.library")))
-                .on_hover_text("Esc")
-                .clicked()
-            {
-                act = Some(Action::Library);
-            }
-            if ui
-                .button(t("btn.open_file"))
-                .on_hover_text("Ctrl+O")
-                .clicked()
-            {
-                act = Some(Action::OpenFile);
-            }
-            ui.separator();
-            if let Some(tb) = &mut self.text
-                && ui.selectable_label(tb.show_toc, t("txt.toc")).clicked()
-            {
-                tb.show_toc = !tb.show_toc;
-            }
-            ui.separator();
-            for (th, name) in [
-                (TextTheme::Paper, t("txt.theme.paper")),
-                (TextTheme::Sepia, t("txt.theme.sepia")),
-                (TextTheme::Dark, t("txt.theme.dark")),
-                (TextTheme::Black, t("txt.theme.black")),
-            ] {
-                let pal = text_view::palette(th);
-                let txt = egui::RichText::new(format!(" {name} "))
-                    .color(pal.fg)
-                    .background_color(pal.bg);
-                if ui.selectable_label(st.theme == th, txt).clicked() {
-                    st.theme = th;
-                }
-            }
-            ui.separator();
-            ui.selectable_value(&mut st.font, TextFont::Serif, t("txt.serif"));
-            ui.selectable_value(&mut st.font, TextFont::Sans, t("txt.sans"));
-            if ui
-                .button(t("txt.font_file"))
-                .on_hover_text(self.font_name.as_str())
-                .clicked()
-            {
-                st.custom_font = rfd::FileDialog::new()
-                    .add_filter("font", &["ttf", "otf", "ttc"])
-                    .pick_file();
-            }
-            if st.custom_font.is_some()
-                && ui
-                    .small_button("✕")
-                    .on_hover_text(t("txt.system_font"))
+        let (mut a1, mut a3) = (None, None);
+        let Some(tb) = &self.text else { return };
+        let title = tb.title();
+        let chapter = tb
+            .doc
+            .chapter_at(tb.pos.0)
+            .map(|c| c.title.clone())
+            .unwrap_or_default();
+        let sub = if chapter.is_empty() {
+            format!("{:.0}%", tb.progress() * 100.0)
+        } else {
+            format!("{chapter} · {:.0}%", tb.progress() * 100.0)
+        };
+        let before = self.store.text_style.clone();
+        let mut toc = false;
+        let font_name = self.font_name.clone();
+        // both the centre and the right zone edit the style
+        let style = std::cell::RefCell::new(self.store.text_style.clone());
+        ui_kit::three_zones(
+            ui,
+            |ui| {
+                if ui_kit::ghost_button(ui, &format!("‹ {}", t("lib.library")))
+                    .on_hover_text("Esc")
                     .clicked()
-            {
-                st.custom_font = None;
-            }
-            ui.separator();
-            ui.add(
-                egui::DragValue::new(&mut st.size)
-                    .range(12.0..=40.0)
-                    .speed(0.2)
-                    .prefix(format!("{} ", t("txt.size"))),
-            );
-            ui.add(
-                egui::DragValue::new(&mut st.line_height)
-                    .range(1.2..=2.6)
-                    .speed(0.01)
-                    .prefix(format!("{} ", t("txt.line_height"))),
-            );
-            ui.menu_button(t("txt.layout"), |ui| {
-                ui.add(egui::Slider::new(&mut st.margin, 0.0..=0.15).text(t("txt.margin")));
-                ui.add(egui::Slider::new(&mut st.measure, 20.0..=60.0).text(t("txt.measure")));
-                ui.add(egui::Slider::new(&mut st.para_gap, 0.0..=1.5).text(t("txt.para_gap")));
-                ui.checkbox(&mut st.two_page, t("txt.two_page"));
-                ui.checkbox(&mut st.justify, t("txt.justify"));
-                ui.checkbox(&mut st.indent, t("txt.indent"));
-                if ui.button(t("txt.defaults")).clicked() {
-                    *st = Default::default();
+                {
+                    a1 = Some(Action::Library);
                 }
-            });
-            ui.separator();
-            lang_changed = language_menu(ui, language);
-            if ui.button("⚙").on_hover_text(t("set.title")).clicked() {
-                act = Some(Action::Settings);
-            }
-            if ui.button("?").on_hover_text(t("help.title")).clicked() {
-                act = Some(Action::Help);
-            }
-        });
-        if lang_changed {
+                ui_kit::bar_divider(ui);
+                bar_title(ui, &title, &sub);
+            },
+            |ui| {
+                let st = &mut *style.borrow_mut();
+                if ui_kit::ghost_button(ui, t("txt.toc_short"))
+                    .on_hover_text("T")
+                    .clicked()
+                {
+                    toc = true;
+                }
+                ui_kit::bar_divider(ui);
+                for (th, key) in [
+                    (TextTheme::Paper, "txt.theme.paper"),
+                    (TextTheme::Sepia, "txt.theme.sepia"),
+                    (TextTheme::Dark, "txt.theme.dark"),
+                    (TextTheme::Black, "txt.theme.black"),
+                ] {
+                    if swatch(ui, text_view::palette(th).bg, st.theme == th)
+                        .on_hover_text(t(key))
+                        .clicked()
+                    {
+                        st.theme = th;
+                    }
+                }
+                ui_kit::bar_divider(ui);
+                ui_kit::segmented(
+                    ui,
+                    &mut st.font,
+                    &[
+                        (TextFont::Serif, t("txt.serif")),
+                        (TextFont::Sans, t("txt.sans")),
+                    ],
+                );
+                ui.add_space(6.0);
+                if ui_kit::ghost_button(ui, "A−").clicked() {
+                    st.size = (st.size - 1.0).max(12.0);
+                }
+                ui.label(
+                    egui::RichText::new(format!("{:.0}", st.size))
+                        .size(12.0)
+                        .color(ui_kit::pal(ui).dim),
+                );
+                if ui_kit::ghost_button(ui, "A+").clicked() {
+                    st.size = (st.size + 1.0).min(40.0);
+                }
+            },
+            |ui| {
+                if ui_kit::icon_button(ui, "?", t("help.title")).clicked() {
+                    a3 = Some(Action::Help);
+                }
+                if ui_kit::icon_button(ui, "⚙", t("set.title")).clicked() {
+                    a3 = Some(Action::Settings);
+                }
+                ui.menu_button(t("txt.layout"), |ui| {
+                    let st = &mut *style.borrow_mut();
+                    ui.set_min_width(260.0);
+                    ui.set_max_width(300.0);
+                    ui_kit::section(ui, t("txt.layout"));
+                    ui.add(
+                        egui::Slider::new(&mut st.line_height, 1.2..=2.6)
+                            .text(t("txt.line_height")),
+                    );
+                    ui.add(egui::Slider::new(&mut st.para_gap, 0.0..=1.5).text(t("txt.para_gap")));
+                    ui.add(egui::Slider::new(&mut st.margin, 0.0..=0.15).text(t("txt.margin")));
+                    ui.add(egui::Slider::new(&mut st.measure, 20.0..=60.0).text(t("txt.measure")));
+                    menu_switch(ui, t("txt.two_page"), &mut st.two_page, || {});
+                    menu_switch(ui, t("txt.justify"), &mut st.justify, || {});
+                    menu_switch(ui, t("txt.indent"), &mut st.indent, || {});
+                    ui_kit::section(ui, t("txt.font_file"));
+                    ui.horizontal(|ui| {
+                        if ui
+                            .button(t("txt.font_file"))
+                            .on_hover_text(font_name.as_str())
+                            .clicked()
+                        {
+                            st.custom_font = rfd::FileDialog::new()
+                                .add_filter("font", &["ttf", "otf", "ttc"])
+                                .pick_file();
+                        }
+                        if st.custom_font.is_some()
+                            && ui
+                                .small_button("✕")
+                                .on_hover_text(t("txt.system_font"))
+                                .clicked()
+                        {
+                            st.custom_font = None;
+                        }
+                    });
+                    ui.separator();
+                    if ui.button(t("txt.defaults")).clicked() {
+                        *st = Default::default();
+                    }
+                });
+            },
+        );
+        self.store.text_style = style.into_inner();
+        if toc && let Some(tb) = &mut self.text {
+            tb.show_toc = !tb.show_toc;
+        }
+        if self.store.text_style != before {
             self.dirty = true;
         }
-
-        if *st != before {
-            self.dirty = true;
-        }
-        if let Some(a) = act {
+        if let Some(a) = a1.or(a3) {
             self.act(ui.ctx(), a);
         }
     }
 
     fn text_bottom_bar(&mut self, ui: &mut egui::Ui) {
         let Some(t) = &mut self.text else { return };
+        let p = ui_kit::pal(ui);
         let old = t.progress() * 100.0;
         let mut pct = old;
-        let chapter = t
-            .doc
-            .chapter_at(t.pos.0)
-            .map(|c| c.title.clone())
-            .unwrap_or_default();
-        let title = t.title();
         let changed = ui
             .horizontal(|ui| {
-                ui.label(title);
-                ui.separator();
-                let r = ui.add(
-                    egui::Slider::new(&mut pct, 0.0..=100.0)
-                        .suffix("%")
-                        .fixed_decimals(1),
+                ui.set_min_height(ui_kit::CONTROL_H);
+                ui.add_space(8.0);
+                ui.spacing_mut().slider_width = (ui.available_width() - 64.0).max(80.0);
+                let r = ui.add(egui::Slider::new(&mut pct, 0.0..=100.0).show_value(false));
+                ui.label(
+                    egui::RichText::new(format!("{old:.1}%"))
+                        .size(12.0)
+                        .color(p.dim),
                 );
-                ui.weak(chapter);
                 // the slider can report a change from its own rounding; only act on real moves
                 r.changed() && (r.dragged() || r.has_focus()) && (pct - old).abs() > 0.01
             })
@@ -1027,152 +1056,153 @@ impl App {
     }
 
     fn top_bar(&mut self, ui: &mut egui::Ui) {
-        let mut act = None;
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .button(format!("📚 {}", t("lib.library")))
-                .on_hover_text("Esc")
-                .clicked()
-            {
-                act = Some(Action::Library);
-            }
-            if ui
-                .button(t("btn.open_file"))
-                .on_hover_text("Ctrl+O")
-                .clicked()
-            {
-                act = Some(Action::OpenFile);
-            }
-            if ui.button(t("btn.open_folder")).clicked() {
-                act = Some(Action::OpenFolder);
-            }
-            ui.separator();
-            if let Some(b) = &self.book {
-                let o = &b.opts;
-                if ui
-                    .selectable_label(o.mode == ViewMode::Double, t("img.double"))
+        let (mut a1, mut a2, mut a3) = (None, None, None);
+        let Some(b) = &self.book else { return };
+        let mut mode = b.opts.mode;
+        let mut rtl = b.opts.rtl;
+        let title = b.src.title().to_string();
+        let n = b.src.len();
+        let spread = b.layout.spreads[b.layout.spread_of(b.page)];
+        let pages = match spread.second {
+            Some(s) => format!("{}–{}", spread.first.min(s) + 1, spread.first.max(s) + 1),
+            None => (spread.first + 1).to_string(),
+        };
+        ui_kit::three_zones(
+            ui,
+            |ui| {
+                if ui_kit::ghost_button(ui, &format!("‹ {}", t("lib.library")))
+                    .on_hover_text("Esc")
                     .clicked()
                 {
-                    act = Some(Action::ToggleDouble);
+                    a1 = Some(Action::Library);
                 }
-                if ui.selectable_label(o.rtl, t("img.rtl")).clicked() {
-                    act = Some(Action::ToggleRtl);
+                ui_kit::bar_divider(ui);
+                bar_title(ui, &title, &tf("bar.pages", &[&pages, &n.to_string()]));
+            },
+            |ui| {
+                if ui_kit::segmented(
+                    ui,
+                    &mut mode,
+                    &[
+                        (ViewMode::Single, t("view.single")),
+                        (ViewMode::Double, t("view.double")),
+                    ],
+                ) {
+                    a2 = Some(Action::ToggleDouble);
                 }
-                if ui
-                    .button(t("img.swap"))
+                ui.add_space(8.0);
+                if ui_kit::segmented(
+                    ui,
+                    &mut rtl,
+                    &[(false, t("view.ltr")), (true, t("view.rtl"))],
+                ) {
+                    a2 = Some(Action::ToggleRtl);
+                }
+                ui.add_space(4.0);
+                if ui_kit::ghost_button(ui, &format!("⇄ {}", t("view.swap_short")))
                     .on_hover_text(t("img.swap_tip"))
                     .clicked()
                 {
-                    act = Some(Action::SwapPairs);
+                    a2 = Some(Action::SwapPairs);
+                }
+            },
+            |ui| {
+                if ui_kit::icon_button(ui, "?", t("help.title")).clicked() {
+                    a3 = Some(Action::Help);
+                }
+                if ui_kit::icon_button(ui, "⚙", t("set.title")).clicked() {
+                    a3 = Some(Action::Settings);
                 }
                 ui.menu_button(t("view.menu"), |ui| {
                     if let Some(a) = self.view_menu(ui, false) {
-                        act = Some(a);
+                        a3 = Some(a);
                         ui.close();
                     }
                 });
-                ui.separator();
-            }
-            if ui
-                .selectable_label(self.filters.high_quality, t("img.hq"))
-                .on_hover_text(t("img.hq_tip"))
-                .clicked()
-            {
-                act = Some(Action::ToggleQuality);
-            }
-            ui.menu_button(t("img.adjust"), |ui| {
-                ui.add_enabled(
-                    self.filters.high_quality,
-                    egui::Slider::new(&mut self.filters.sharpen, 0.0..=1.0).text(t("img.sharpen")),
-                );
-                ui.add(
-                    egui::Slider::new(&mut self.filters.brightness, -0.3..=0.3)
-                        .text(t("img.brightness")),
-                );
-                ui.add(
-                    egui::Slider::new(&mut self.filters.contrast, 0.5..=1.8)
-                        .text(t("img.contrast")),
-                );
-                ui.add(egui::Slider::new(&mut self.filters.gamma, 0.5..=2.0).text(t("img.gamma")));
-                if ui.button(t("img.reset")).clicked() {
-                    self.filters.brightness = 0.0;
-                    self.filters.contrast = 1.0;
-                    self.filters.gamma = 1.0;
-                }
-            });
-            ui.separator();
-            if ui.button("⚙").on_hover_text(t("set.title")).clicked() {
-                act = Some(Action::Settings);
-            }
-            if ui.button("?").on_hover_text(t("help.title")).clicked() {
-                act = Some(Action::Help);
-            }
-        });
-        if let Some(a) = act {
+            },
+        );
+        if let Some(a) = a1.or(a2).or(a3) {
             self.act(ui.ctx(), a);
         }
     }
 
     /// The "View" menu, also shown on right-click over the page.
-    fn view_menu(&self, ui: &mut egui::Ui, context: bool) -> Option<Action> {
+    fn view_menu(&mut self, ui: &mut egui::Ui, context: bool) -> Option<Action> {
         let b = self.book.as_ref()?;
+        let p = ui_kit::pal(ui);
         let mut act = None;
-        ui.set_min_width(230.0);
-        let from = match b.pref {
-            PrefSource::Default => t("view.from_default"),
-            PrefSource::Series => t("view.from_series"),
-            PrefSource::Book => t("view.from_book"),
+        ui.set_min_width(260.0);
+        ui.set_max_width(270.0);
+        ui.spacing_mut().button_padding = egui::vec2(8.0, 6.0);
+        let scope = match b.pref {
+            PrefSource::Default => t("view.scope.default"),
+            PrefSource::Series => t("view.scope.series"),
+            PrefSource::Book => t("view.scope.book"),
         };
-        ui.weak(from);
-        ui.separator();
-        for (f, key, k) in [
-            (Fit::Page, "fit.page", "1"),
-            (Fit::Width, "fit.width", "2"),
-            (Fit::Height, "fit.height", "3"),
-            (Fit::Original, "fit.original", "4"),
-        ] {
-            if ui
-                .selectable_label(b.fit == f, format!("{}   {k}", t(key)))
-                .clicked()
-            {
-                act = Some(Action::Fit(f));
-            }
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(t("view.scope")).size(12.0).color(p.dim));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(egui::RichText::new(scope).size(12.0).strong());
+            });
+        });
+        ui_kit::section(ui, t("view.sec.fit"));
+        let mut fit = b.fit;
+        if ui_kit::segmented(
+            ui,
+            &mut fit,
+            &[
+                (Fit::Page, t("fit.page.short")),
+                (Fit::Width, t("fit.width.short")),
+                (Fit::Height, t("fit.height.short")),
+                (Fit::Original, t("fit.original.short")),
+            ],
+        ) {
+            act = Some(Action::Fit(fit));
         }
-        ui.separator();
-        let o = &b.opts;
-        if ui
-            .selectable_label(o.mode == ViewMode::Double, t("img.double"))
-            .clicked()
-        {
-            act = Some(Action::ToggleDouble);
-        }
-        if ui.selectable_label(o.rtl, t("img.rtl")).clicked() {
-            act = Some(Action::ToggleRtl);
-        }
-        if ui
-            .selectable_label(o.cover_alone, t("img.cover"))
-            .on_hover_text(t("img.cover_tip"))
-            .clicked()
-        {
-            act = Some(Action::ToggleCover);
-        }
-        if ui
-            .button(t("img.swap"))
-            .on_hover_text(t("img.swap_tip"))
-            .clicked()
-        {
+        ui_kit::section(ui, t("view.sec.pairs"));
+        let mut cover = b.opts.cover_alone;
+        menu_switch(ui, t("set.row.cover"), &mut cover, || {
+            act = Some(Action::ToggleCover)
+        });
+        if menu_item(ui, &format!("⇄ {}", t("view.swap_short")), "C") {
             act = Some(Action::SwapPairs);
         }
+        ui_kit::section(ui, t("view.sec.quality"));
+        let mut hq = self.filters.high_quality;
+        menu_switch(ui, t("img.hq_short"), &mut hq, || {
+            act = Some(Action::ToggleQuality)
+        });
+        ui.menu_button(t("img.adjust_more"), |ui| {
+            ui.set_min_width(240.0);
+            ui.add_enabled(
+                self.filters.high_quality,
+                egui::Slider::new(&mut self.filters.sharpen, 0.0..=1.0).text(t("img.sharpen")),
+            );
+            ui.add(
+                egui::Slider::new(&mut self.filters.brightness, -0.3..=0.3)
+                    .text(t("img.brightness")),
+            );
+            ui.add(
+                egui::Slider::new(&mut self.filters.contrast, 0.5..=1.8).text(t("img.contrast")),
+            );
+            ui.add(egui::Slider::new(&mut self.filters.gamma, 0.5..=2.0).text(t("img.gamma")));
+            if ui.button(t("img.reset")).clicked() {
+                self.filters.brightness = 0.0;
+                self.filters.contrast = 1.0;
+                self.filters.gamma = 1.0;
+            }
+        });
         ui.separator();
+        let b = self.book.as_ref()?;
+        let mut own = b.pref == PrefSource::Book;
+        menu_switch(ui, t("view.this_book_only"), &mut own, || {
+            act = Some(Action::ToggleOwn)
+        });
         if ui
-            .selectable_label(b.pref == PrefSource::Book, t("view.this_book_only"))
-            .on_hover_text(t("view.this_book_only_tip"))
-            .clicked()
-        {
-            act = Some(Action::ToggleOwn);
-        }
-        if ui
-            .button(t("view.reset_book"))
+            .add(
+                egui::Button::new(egui::RichText::new(t("view.reset_book")).color(p.dim))
+                    .frame(false),
+            )
             .on_hover_text(t("view.reset_book_tip"))
             .clicked()
         {
@@ -1180,13 +1210,19 @@ impl App {
         }
         if context {
             ui.separator();
-            if ui.button(t("view.fullscreen")).clicked() {
+            if menu_item(ui, t("view.fullscreen_short"), "F") {
                 act = Some(Action::Fullscreen);
             }
-            if ui.button(format!("⚙ {}", t("set.title"))).clicked() {
+            if menu_item(ui, t("btn.open_file_short"), "Ctrl+O") {
+                act = Some(Action::OpenFile);
+            }
+            if menu_item(ui, t("btn.open_folder_short"), "") {
+                act = Some(Action::OpenFolder);
+            }
+            if menu_item(ui, t("set.title"), "Ctrl+,") {
                 act = Some(Action::Settings);
             }
-            if ui.button(format!("📚 {}", t("lib.library"))).clicked() {
+            if menu_item(ui, t("lib.library"), "Esc") {
                 act = Some(Action::Library);
             }
         }
@@ -1197,15 +1233,19 @@ impl App {
         let Some(b) = &self.book else { return };
         let n = b.src.len();
         let mut page = b.page + 1;
-        let title = b.src.title();
-        let name = b.src.page_name(b.page).to_string();
+        let p = ui_kit::pal(ui);
         let resp = ui
             .horizontal(|ui| {
-                ui.label(title);
-                ui.separator();
-                let r =
-                    ui.add(egui::Slider::new(&mut page, 1..=n.max(1)).suffix(format!(" / {n}")));
-                ui.weak(name);
+                ui.set_min_height(ui_kit::CONTROL_H);
+                ui.add_space(8.0);
+                ui.label(
+                    egui::RichText::new(page.to_string())
+                        .size(12.0)
+                        .color(p.dim),
+                );
+                ui.spacing_mut().slider_width = (ui.available_width() - 48.0).max(80.0);
+                let r = ui.add(egui::Slider::new(&mut page, 1..=n.max(1)).show_value(false));
+                ui.label(egui::RichText::new(n.to_string()).size(12.0).color(p.dim));
                 r
             })
             .inner;
@@ -1432,9 +1472,9 @@ impl App {
             pointer.is_some_and(|p| {
                 screen.contains(p)
                     && if top {
-                        p.y < screen.top() + 64.0
+                        p.y < screen.top() + 76.0
                     } else {
-                        p.y > screen.bottom() - 56.0
+                        p.y > screen.bottom() - 68.0
                     }
             })
         };
@@ -1442,17 +1482,15 @@ impl App {
         let menus = egui::Popup::is_any_open(&ctx);
         let show_top = self.show_ui || fresh || menus || near(true);
         let show_bottom = self.show_ui || fresh || near(false);
-        let fill = ui.visuals().panel_fill.gamma_multiply(0.96);
-        let frame = egui::Frame::NONE
-            .fill(fill)
-            .inner_margin(egui::Margin::symmetric(10, 6));
+        let frame = ui_kit::glass_frame(ui);
+        let bar_w = screen.width() - 24.0 - 16.0;
         if show_top {
             egui::Area::new(egui::Id::unique("reader-top"))
-                .fixed_pos(screen.left_top())
+                .fixed_pos(screen.left_top() + Vec2::new(12.0, 12.0))
                 .order(egui::Order::Foreground)
                 .show(&ctx, |ui| {
                     frame.show(ui, |ui| {
-                        ui.set_width(screen.width() - 20.0);
+                        ui.set_width(bar_w);
                         if text_mode {
                             self.text_top_bar(ui)
                         } else {
@@ -1463,11 +1501,11 @@ impl App {
         }
         if show_bottom {
             egui::Area::new(egui::Id::unique("reader-bottom"))
-                .anchor(egui::Align2::LEFT_BOTTOM, egui::Vec2::ZERO)
+                .anchor(egui::Align2::LEFT_BOTTOM, Vec2::new(12.0, -12.0))
                 .order(egui::Order::Foreground)
                 .show(&ctx, |ui| {
                     frame.show(ui, |ui| {
-                        ui.set_width(screen.width() - 20.0);
+                        ui.set_width(bar_w);
                         if text_mode {
                             self.text_bottom_bar(ui)
                         } else {
@@ -1486,7 +1524,7 @@ impl App {
             if age.as_secs_f32() > life {
                 self.toast = None;
             } else {
-                let lift = if show_bottom { 64.0 } else { 28.0 };
+                let lift = if show_bottom { 80.0 } else { 28.0 };
                 egui::Area::new(egui::Id::unique("reader-toast"))
                     .anchor(egui::Align2::CENTER_BOTTOM, Vec2::new(0.0, -lift))
                     .order(egui::Order::Tooltip)
@@ -1665,17 +1703,47 @@ impl App {
 
     /// The library and menus use the bookshelf look; "System" follows Windows' setting.
     fn apply_theme(&mut self, ctx: &egui::Context) {
-        if self.applied_theme == Some(self.store.ui_theme) {
+        // In the library the chosen theme applies; while reading, the bars and menus take
+        // the light or dark look of what is behind them (the page backdrop or the novel's
+        // paper), so a paper page never gets a navy bar.
+        let reading = (self.view == View::Reader).then(|| self.reader_dark());
+        let want = (self.store.ui_theme, reading);
+        if self.applied_theme == Some(want) {
+            if reading.is_none() {
+                self.lib_dark = ctx.theme() == egui::Theme::Dark;
+            }
             return;
         }
         ctx.set_visuals_of(egui::Theme::Dark, library_view::visuals(true));
         ctx.set_visuals_of(egui::Theme::Light, library_view::visuals(false));
-        ctx.set_theme(match self.store.ui_theme {
-            UiTheme::System => egui::ThemePreference::System,
-            UiTheme::Night => egui::ThemePreference::Dark,
-            UiTheme::Day => egui::ThemePreference::Light,
+        ctx.set_theme(match (reading, self.store.ui_theme) {
+            (Some(true), _) => egui::ThemePreference::Dark,
+            (Some(false), _) => egui::ThemePreference::Light,
+            (None, UiTheme::System) => egui::ThemePreference::System,
+            (None, UiTheme::Night) => egui::ThemePreference::Dark,
+            (None, UiTheme::Day) => egui::ThemePreference::Light,
         });
-        self.applied_theme = Some(self.store.ui_theme);
+        self.applied_theme = Some(want);
+    }
+
+    /// Whether what is behind the reading bars is dark.
+    fn reader_dark(&self) -> bool {
+        if let Some(t) = &self.text {
+            let _ = t;
+            return matches!(
+                self.store.text_style.theme,
+                TextTheme::Dark | TextTheme::Black
+            );
+        }
+        match self.store.view.backdrop {
+            Backdrop::Theme => match self.store.ui_theme {
+                UiTheme::Night => true,
+                UiTheme::Day => false,
+                UiTheme::System => self.lib_dark,
+            },
+            Backdrop::Black | Backdrop::Gray => true,
+            Backdrop::Paper => false,
+        }
     }
 }
 
@@ -1772,39 +1840,6 @@ impl eframe::App for App {
     }
 }
 
-/// Language picker, shown at the end of the menu bar in every mode.
-/// Returns true if the language changed.
-fn language_menu(ui: &mut egui::Ui, language: &mut Option<String>) -> bool {
-    let mut choice: Option<Option<String>> = None;
-    ui.menu_button(format!("🌐 {}", i18n::current().native), |ui| {
-        let sys = i18n::LANGS[i18n::system_lang()].native;
-        if ui
-            .selectable_label(language.is_none(), tf("lang.system", &[sys]))
-            .clicked()
-        {
-            choice = Some(None);
-        }
-        ui.separator();
-        for l in i18n::LANGS {
-            let on = language.as_deref() == Some(l.code);
-            if ui.selectable_label(on, l.native).clicked() {
-                choice = Some(Some(l.code.to_string()));
-            }
-        }
-    })
-    .response
-    .on_hover_text(t("menu.language"));
-    match choice {
-        Some(c) => {
-            i18n::set_language(c.as_deref());
-            *language = c;
-            ui.ctx().request_repaint();
-            true
-        }
-        None => false,
-    }
-}
-
 fn backdrop_color(b: Backdrop, dark: bool) -> Color32 {
     match b {
         Backdrop::Theme if dark => Color32::from_rgb(14, 14, 20),
@@ -1887,4 +1922,69 @@ fn help_window(ctx: &egui::Context, open: &mut bool) {
             ui.add_space(6.0);
             ui.weak(t("help.no_double_click"));
         });
+}
+
+/// Book title over a smaller line (pages, chapter or percentage).
+fn bar_title(ui: &mut egui::Ui, title: &str, sub: &str) {
+    let p = ui_kit::pal(ui);
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        ui.add_space(-1.0);
+        ui.add(egui::Label::new(egui::RichText::new(title).size(14.0).strong()).truncate());
+        ui.label(egui::RichText::new(sub).size(12.0).color(p.dim));
+    });
+}
+
+/// A menu line with a switch on the right.
+fn menu_switch(ui: &mut egui::Ui, label: &str, on: &mut bool, mut flipped: impl FnMut()) {
+    ui.horizontal(|ui| {
+        ui.set_min_height(30.0);
+        ui.label(label);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui_kit::switch(ui, on) {
+                flipped();
+            }
+        });
+    });
+}
+
+/// A menu line with its shortcut, dimmed, on the right.
+fn menu_item(ui: &mut egui::Ui, label: &str, key: &str) -> bool {
+    let p = ui_kit::pal(ui);
+    let w = ui.available_width();
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(w, 30.0), egui::Sense::click());
+    if resp.hovered() {
+        ui.painter().rect_filled(r, 6.0, p.panel2);
+    }
+    ui.painter().text(
+        egui::pos2(r.left() + 6.0, r.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        egui::FontId::proportional(14.0),
+        p.ink,
+    );
+    ui.painter().text(
+        egui::pos2(r.right() - 6.0, r.center().y),
+        egui::Align2::RIGHT_CENTER,
+        key,
+        egui::FontId::proportional(12.0),
+        p.dim,
+    );
+    resp.clicked()
+}
+
+/// A round colour sample for picking the novel's page colour.
+fn swatch(ui: &mut egui::Ui, color: Color32, on: bool) -> egui::Response {
+    let p = ui_kit::pal(ui);
+    let (r, resp) =
+        ui.allocate_exact_size(egui::vec2(26.0, ui_kit::CONTROL_H), egui::Sense::click());
+    let c = r.center();
+    if on {
+        ui.painter()
+            .circle_stroke(c, 12.0, egui::Stroke::new(2.0, p.accent));
+    }
+    ui.painter().circle_filled(c, 9.0, color);
+    ui.painter()
+        .circle_stroke(c, 9.0, egui::Stroke::new(1.0, p.line));
+    resp
 }
