@@ -3,6 +3,7 @@
 mod app;
 mod gpu;
 mod library_view;
+mod settings_view;
 mod text_view;
 
 use eframe::egui;

@@ -1,17 +1,22 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
-use eframe::egui::{self, Color32, Key, Rect};
+use eframe::egui::{self, Color32, Key, Rect, Vec2};
 use eframe::egui_wgpu;
 
 use manga_readers_room::decode::{Decoder, Event};
 use manga_readers_room::layout::{Layout, LayoutOpts, ViewMode};
-use manga_readers_room::settings::{BookState, Store};
+use manga_readers_room::library;
+use manga_readers_room::settings::{
+    Backdrop, BookState, ClickZones, Fit, NEVER_WIDE, NextVolume, PrefSource, Resume, Startup,
+    Store, WheelMode, now_secs,
+};
 use manga_readers_room::source::{self, PageSource};
 
 use crate::gpu::{self, Filters, PageRenderer};
 use crate::library_view::{self, Background, LibraryView};
+use crate::settings_view::{self, SettingsUi};
 use crate::text_view::{self, TextBook};
 use manga_readers_room::i18n::{self, t, tf};
 use manga_readers_room::library::Kind;
@@ -32,6 +37,24 @@ struct Book {
     opts: LayoutOpts,
     layout: Layout,
     page: usize,
+    fit: Fit,
+    /// Multiplies the fit size (Ctrl+wheel, +/-).
+    zoom: f32,
+    /// Offset of the spread from the window centre, in points.
+    pan: Vec2,
+    /// How far the spread sticks out of the window on each side (last frame).
+    overflow: Vec2,
+    pan_to: Option<PanTo>,
+    /// Where the view settings come from.
+    pref: PrefSource,
+    /// Page-turn animation: start time and slide direction.
+    anim: Option<(Instant, f32)>,
+}
+
+#[derive(Clone, Copy)]
+enum PanTo {
+    Start,
+    End,
 }
 
 pub struct App {
@@ -57,6 +80,15 @@ pub struct App {
     lib: LibraryView,
     bg: Background,
     applied_theme: Option<UiTheme>,
+    max_dim: u32,
+    view_rect: Rect,
+    last_turn: Instant,
+    toast: Option<(String, Instant)>,
+    /// Shown "last page" and found the next volume: the next "next" opens it.
+    next_armed: Option<(PathBuf, Instant)>,
+    settings: SettingsUi,
+    show_help: bool,
+    pointer_moved: Instant,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -112,8 +144,20 @@ impl App {
             lib: LibraryView::new(),
             bg,
             applied_theme: None,
+            max_dim,
+            view_rect: Rect::from_min_size(egui::Pos2::ZERO, Vec2::splat(800.0)),
+            last_turn: Instant::now(),
+            toast: None,
+            next_armed: None,
+            settings: SettingsUi::default(),
+            show_help: false,
+            pointer_moved: Instant::now(),
         };
         if let Some(p) = initial {
+            app.open(&p);
+        } else if app.store.view.startup == Startup::LastBook
+            && let Some(p) = app.last_book()
+        {
             app.open(&p);
         }
         Ok(app)
@@ -121,16 +165,20 @@ impl App {
 
     fn open(&mut self, path: &Path) {
         self.save_book();
+        self.next_armed = None;
+        self.toast = None;
         let is_text = path
             .file_name()
             .and_then(|n| n.to_str())
             .is_some_and(|n| source::has_ext(n, &["txt"]));
+        let from_start = self.store.view.resume == Resume::FromStart;
         if is_text {
             let saved = self
                 .store
                 .books
                 .get(&Store::key(path))
                 .map(|b| b.text_offset)
+                .filter(|_| !from_start)
                 .unwrap_or(0);
             match TextBook::open(path, saved) {
                 Ok(t) => {
@@ -151,15 +199,14 @@ impl App {
                 let src: Arc<dyn PageSource> = Arc::from(src);
                 self.store.remember(src.id(), Kind::Comic);
                 let key = Store::key(src.id());
-                let saved = self.store.books.get(&key).cloned();
-                let opts = saved
-                    .as_ref()
-                    .map(|b| b.layout.clone())
-                    .unwrap_or_else(|| self.store.default_layout.clone());
+                let saved_page = self.store.books.get(&key).map(|b| b.page);
+                let (opts, fit, pref) = self.store.resolve_view(src.id());
                 let page = if start > 0 {
                     start
+                } else if from_start {
+                    0
                 } else {
-                    saved.map(|b| b.page).unwrap_or(0).min(src.len() - 1)
+                    saved_page.unwrap_or(0).min(src.len() - 1)
                 };
                 let generation = self.decoder.set_source(src.clone());
                 if let Some(pr) = self
@@ -183,6 +230,13 @@ impl App {
                     opts,
                     layout,
                     page,
+                    fit,
+                    zoom: 1.0,
+                    pan: Vec2::ZERO,
+                    overflow: Vec2::ZERO,
+                    pan_to: Some(PanTo::Start),
+                    pref,
+                    anim: None,
                 });
                 self.error = None;
                 self.dirty = true;
@@ -194,12 +248,11 @@ impl App {
         }
     }
 
-    fn save_book(&mut self) {
+    /// Copy the open book's position and view into the store (without writing to disk).
+    fn sync_book_state(&mut self) {
+        let now = now_secs();
         if let Some(b) = &self.book {
-            let now = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0);
+            let own = b.pref == PrefSource::Book;
             self.store.books.insert(
                 Store::key(b.src.id()),
                 BookState {
@@ -209,14 +262,12 @@ impl App {
                     last_opened: now,
                     text_offset: 0,
                     finished: b.layout.spread_of(b.page) + 1 >= b.layout.spreads.len(),
+                    fit: own.then_some(b.fit),
+                    own_layout: own,
                 },
             );
         }
         if let Some(t) = &self.text {
-            let now = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0);
             let e = self.store.books.entry(Store::key(&t.path)).or_default();
             e.text_offset = t.offset();
             e.page_count = t.doc.total_len();
@@ -225,6 +276,10 @@ impl App {
         }
         self.store.high_quality = self.filters.high_quality;
         self.store.sharpen = self.filters.sharpen;
+    }
+
+    fn save_book(&mut self) {
+        self.sync_book_state();
         self.store.save();
         self.dirty = false;
         self.last_save = Instant::now();
@@ -324,13 +379,24 @@ impl App {
     }
 
     fn go(&mut self, delta: isize) {
-        if let Some(b) = &mut self.book {
-            let p = b.layout.step(b.page, delta);
-            if p != b.page {
-                b.page = p;
-                self.dirty = true;
-                self.turned_at = Some(Instant::now());
+        let Some(b) = &mut self.book else { return };
+        let p = b.layout.step(b.page, delta);
+        if p != b.page {
+            b.page = p;
+            b.pan_to = Some(if delta > 0 { PanTo::Start } else { PanTo::End });
+            if self.store.view.page_turn_anim {
+                // The new spread slides in from the side the reader is turning toward.
+                let sign = if (delta > 0) != b.opts.rtl { 1.0 } else { -1.0 };
+                b.anim = Some((Instant::now(), sign));
             }
+            self.dirty = true;
+            self.next_armed = None;
+            self.turned_at = Some(Instant::now());
+            self.last_turn = Instant::now();
+        } else if delta > 0 {
+            self.past_last_page();
+        } else {
+            self.next_armed = None;
         }
     }
 
@@ -338,21 +404,130 @@ impl App {
         if let Some(b) = &mut self.book {
             let p = page.min(b.src.len().saturating_sub(1));
             b.page = b.layout.spreads[b.layout.spread_of(p)].first;
+            b.pan_to = Some(PanTo::Start);
             self.dirty = true;
+            self.last_turn = Instant::now();
         }
     }
 
-    fn update_layout(&mut self, f: impl FnOnce(&mut LayoutOpts, usize)) {
-        if let Some(b) = &mut self.book {
-            f(&mut b.opts, b.page);
-            b.layout = Layout::compute(&b.sizes, &b.opts);
-            b.page = b.layout.spreads[b.layout.spread_of(b.page)].first;
-            self.store.default_layout = LayoutOpts {
-                forced_single: Default::default(),
-                ..b.opts.clone()
-            };
-            self.dirty = true;
+    /// Change the book's view. Unless the reader chose "this book only", the change is
+    /// remembered for the whole series, so the next volume opens the same way.
+    fn update_layout(&mut self, f: impl FnOnce(&mut LayoutOpts, &mut Fit, &Layout, usize)) {
+        let Some(b) = &mut self.book else { return };
+        let before = (b.opts.mode, b.opts.rtl, b.opts.cover_alone, b.fit);
+        f(&mut b.opts, &mut b.fit, &b.layout, b.page);
+        b.layout = Layout::compute(&b.sizes, &b.opts);
+        b.page = b.layout.spreads[b.layout.spread_of(b.page)].first;
+        let after = (b.opts.mode, b.opts.rtl, b.opts.cover_alone, b.fit);
+        if before != after && b.pref != PrefSource::Book {
+            self.store.remember_series(b.src.id(), &b.opts, b.fit);
+            b.pref = PrefSource::Series;
         }
+        self.dirty = true;
+    }
+
+    /// Re-read the inherited view after a default or series setting changed.
+    fn reapply_prefs(&mut self) {
+        self.sync_book_state();
+        let auto_wide = self.store.view.auto_wide_single;
+        let Some(b) = &mut self.book else { return };
+        if b.pref == PrefSource::Book {
+            b.opts.wide_ratio = if auto_wide { 1.0 } else { NEVER_WIDE };
+        } else {
+            let (mut o, fit, pref) = self.store.resolve_view(b.src.id());
+            o.forced_single = std::mem::take(&mut b.opts.forced_single);
+            b.opts = o;
+            b.fit = fit;
+            b.pref = pref;
+        }
+        b.layout = Layout::compute(&b.sizes, &b.opts);
+        b.page = b.layout.spreads[b.layout.spread_of(b.page)].first;
+        b.pan_to = Some(PanTo::Start);
+        self.dirty = true;
+    }
+
+    /// "Next" was pressed on the last spread.
+    fn past_last_page(&mut self) {
+        let Some(b) = &self.book else { return };
+        let path = b.src.id().to_path_buf();
+        let next = || library::neighbour_on_disk(&path, 1);
+        match self.store.view.next_volume {
+            NextVolume::Never => self.show_toast(t("toast.last_page").to_string()),
+            NextVolume::Immediate => match next() {
+                Some(p) => self.open(&p),
+                None => self.show_toast(t("toast.no_next").to_string()),
+            },
+            NextVolume::Confirm => {
+                // A held-down key repeats; only a fresh press after the notice opens.
+                match self.next_armed.clone() {
+                    Some((p, at)) => {
+                        if at.elapsed() > Duration::from_millis(350) {
+                            self.open(&p);
+                        }
+                    }
+                    None => match next() {
+                        Some(p) => {
+                            let title = library::display_title(&p);
+                            self.show_toast(tf("toast.next", &[&title]));
+                            self.next_armed = Some((p, Instant::now()));
+                        }
+                        None => self.show_toast(t("toast.no_next").to_string()),
+                    },
+                }
+            }
+        }
+    }
+
+    fn open_neighbour(&mut self, delta: isize) {
+        let Some(b) = &self.book else { return };
+        match library::neighbour_on_disk(b.src.id(), delta) {
+            Some(p) => self.open(&p),
+            None => self.show_toast(
+                t(if delta > 0 {
+                    "toast.no_next"
+                } else {
+                    "toast.no_prev"
+                })
+                .to_string(),
+            ),
+        }
+    }
+
+    fn show_toast(&mut self, msg: String) {
+        self.toast = Some((msg, Instant::now()));
+    }
+
+    /// Space / wheel on a page taller than the window: scroll first, turn at the edge.
+    fn scroll_or_turn(&mut self, dir: isize, step: f32) {
+        let Some(b) = &mut self.book else { return };
+        let oy = b.overflow.y;
+        if oy > 0.5 {
+            if dir > 0 && b.pan.y > -oy + 0.5 {
+                b.pan.y = (b.pan.y - step).max(-oy);
+                return;
+            }
+            if dir < 0 && b.pan.y < oy - 0.5 {
+                b.pan.y = (b.pan.y + step).min(oy);
+                return;
+            }
+        }
+        self.go(dir);
+    }
+
+    fn zoom_by(&mut self, factor: f32, anchor: Option<egui::Pos2>) {
+        let c = self.view_rect.center();
+        let Some(b) = &mut self.book else { return };
+        let z = (b.zoom * factor).clamp(0.25, 8.0);
+        let k = z / b.zoom;
+        b.zoom = z;
+        b.pan = match anchor {
+            Some(p) => {
+                // keep the point under the cursor where it is
+                let d = p - c - b.pan;
+                p - c - d * k
+            }
+            None => b.pan * k,
+        };
     }
 
     fn handle_input(&mut self, ctx: &egui::Context) {
@@ -367,45 +542,84 @@ impl App {
         // In RTL books the "next" arrow points left, like turning a real manga page.
         let (left, right) = if rtl { (1, -1) } else { (-1, 1) };
         let mut nav = 0isize;
+        let mut advance = 0isize;
         let mut actions = Vec::new();
         let mut wheel = self.wheel_acc;
+        let mut zoom = 0.0f32;
+        let pointer = ctx.input(|i| i.pointer.latest_pos());
+        // Wheel over a menu or window scrolls that, not the book.
+        let popup_open = egui::Popup::is_any_open(ctx);
+        let over_popup = popup_open
+            || pointer
+                .and_then(|p| ctx.layer_id_at(p))
+                .is_some_and(|l| l.order != egui::Order::Background);
         ctx.input(|i| {
             for ev in &i.events {
-                if let egui::Event::MouseWheel { unit, delta, .. } = ev {
-                    // A wheel notch turns one spread; trackpads send many small deltas,
-                    // so those are accumulated first.
-                    let step = match unit {
-                        egui::MouseWheelUnit::Point => 80.0,
-                        _ => 1.0,
-                    };
-                    wheel += delta.y / step;
-                }
-                if let egui::Event::Key {
-                    key,
-                    pressed: true,
-                    modifiers,
-                    ..
-                } = ev
-                {
-                    match key {
+                match ev {
+                    egui::Event::MouseWheel {
+                        unit,
+                        delta,
+                        modifiers,
+                        ..
+                    } if !over_popup => {
+                        // A wheel notch is one step; trackpads send many small deltas,
+                        // so those are accumulated first.
+                        let step = match unit {
+                            egui::MouseWheelUnit::Point => 80.0,
+                            _ => 1.0,
+                        };
+                        if modifiers.command {
+                            zoom += delta.y / step;
+                        } else {
+                            wheel += delta.y / step;
+                        }
+                    }
+                    egui::Event::PointerButton {
+                        button,
+                        pressed: true,
+                        ..
+                    } => match button {
+                        egui::PointerButton::Extra1 => nav -= 1,
+                        egui::PointerButton::Extra2 => nav += 1,
+                        _ => {}
+                    },
+                    egui::Event::Key {
+                        key,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } => match key {
                         Key::ArrowLeft => nav += left,
                         Key::ArrowRight => nav += right,
-                        Key::ArrowDown | Key::PageDown | Key::Space => nav += 1,
-                        Key::ArrowUp | Key::PageUp | Key::Backspace => nav -= 1,
+                        Key::Space if modifiers.shift => advance -= 1,
+                        Key::ArrowDown | Key::PageDown | Key::Space => advance += 1,
+                        Key::ArrowUp | Key::PageUp | Key::Backspace => advance -= 1,
                         Key::Home => actions.push(Action::First),
                         Key::End => actions.push(Action::Last),
                         Key::D => actions.push(Action::ToggleDouble),
                         Key::R => actions.push(Action::ToggleRtl),
-                        Key::C => actions.push(Action::ToggleCover),
-                        Key::S => actions.push(Action::ToggleForcedSingle),
+                        Key::C | Key::S => actions.push(Action::SwapPairs),
                         Key::Q => actions.push(Action::ToggleQuality),
                         Key::Tab => actions.push(Action::ToggleUi),
                         Key::F | Key::F11 => actions.push(Action::Fullscreen),
                         Key::Enter if modifiers.alt => actions.push(Action::Fullscreen),
-                        Key::Escape => actions.push(Action::ExitFullscreen),
+                        Key::Escape if !popup_open => actions.push(Action::ExitFullscreen),
                         Key::O if modifiers.command => actions.push(Action::OpenFile),
+                        Key::Comma if modifiers.command => actions.push(Action::Settings),
+                        Key::Questionmark => actions.push(Action::Help),
+                        Key::Slash if modifiers.shift => actions.push(Action::Help),
+                        Key::Num1 => actions.push(Action::Fit(Fit::Page)),
+                        Key::Num2 => actions.push(Action::Fit(Fit::Width)),
+                        Key::Num3 => actions.push(Action::Fit(Fit::Height)),
+                        Key::Num4 => actions.push(Action::Fit(Fit::Original)),
+                        Key::Plus | Key::Equals => zoom += 1.0,
+                        Key::Minus => zoom -= 1.0,
+                        Key::Num0 => actions.push(Action::ZoomReset),
+                        Key::OpenBracket => actions.push(Action::Volume(-1)),
+                        Key::CloseBracket => actions.push(Action::Volume(1)),
                         _ => {}
-                    }
+                    },
+                    _ => {}
                 }
             }
             for f in &i.raw.dropped_files {
@@ -414,7 +628,20 @@ impl App {
         });
         let notches = wheel.trunc();
         self.wheel_acc = wheel - notches;
-        nav -= notches as isize;
+        let wheel_steps = -(notches as isize);
+        if zoom != 0.0 {
+            self.zoom_by(1.15f32.powf(zoom), pointer);
+        }
+        let view_h = self.view_rect.height();
+        for _ in 0..advance.abs() {
+            self.scroll_or_turn(advance.signum(), view_h * 0.85);
+        }
+        for _ in 0..wheel_steps.abs() {
+            match self.store.view.wheel {
+                WheelMode::ScrollThenTurn => self.scroll_or_turn(wheel_steps.signum(), 120.0),
+                WheelMode::Turn => self.go(wheel_steps.signum()),
+            }
+        }
         if nav != 0 {
             self.go(nav);
         }
@@ -427,31 +654,78 @@ impl App {
         match a {
             Action::First => self.go_to(0),
             Action::Last => self.go_to(usize::MAX),
-            Action::ToggleDouble => self.update_layout(|o, _| {
+            Action::ToggleDouble => self.update_layout(|o, _, _, _| {
                 o.mode = if o.mode == ViewMode::Double {
                     ViewMode::Single
                 } else {
                     ViewMode::Double
                 }
             }),
-            Action::ToggleRtl => self.update_layout(|o, _| o.rtl = !o.rtl),
-            Action::ToggleCover => self.update_layout(|o, _| o.cover_alone = !o.cover_alone),
-            Action::ToggleForcedSingle => self.update_layout(|o, page| {
-                if !o.forced_single.remove(&page) {
-                    o.forced_single.insert(page);
+            Action::ToggleRtl => self.update_layout(|o, _, _, _| o.rtl = !o.rtl),
+            Action::ToggleCover => self.update_layout(|o, _, _, _| o.cover_alone = !o.cover_alone),
+            // One key for "the pairs are off by one": on the first spread that is the
+            // cover setting; further in, re-pair from the page on screen.
+            Action::SwapPairs => self.update_layout(|o, _, layout, page| {
+                let s = layout.spread_of(page);
+                if s == 0 {
+                    o.cover_alone = !o.cover_alone;
+                } else {
+                    let first = layout.spreads[s].first;
+                    if !o.forced_single.remove(&first) {
+                        o.forced_single.insert(first);
+                    }
                 }
             }),
+            Action::Fit(f) => {
+                self.update_layout(|_, fit, _, _| *fit = f);
+                if let Some(b) = &mut self.book {
+                    b.zoom = 1.0;
+                    b.pan_to = Some(PanTo::Start);
+                }
+            }
+            Action::ZoomReset => {
+                if let Some(b) = &mut self.book {
+                    b.zoom = 1.0;
+                    b.pan_to = Some(PanTo::Start);
+                }
+            }
+            Action::ToggleOwn => {
+                if let Some(b) = &mut self.book {
+                    if b.pref == PrefSource::Book {
+                        b.pref = PrefSource::Default;
+                        self.reapply_prefs();
+                    } else {
+                        b.pref = PrefSource::Book;
+                        self.dirty = true;
+                    }
+                }
+            }
+            Action::ResetBook => {
+                if let Some(b) = &mut self.book {
+                    b.pref = PrefSource::Default;
+                    b.opts.forced_single.clear();
+                    b.zoom = 1.0;
+                    self.reapply_prefs();
+                }
+            }
+            Action::Volume(d) => self.open_neighbour(d),
             Action::ToggleQuality => {
                 self.filters.high_quality = !self.filters.high_quality;
                 self.dirty = true;
             }
             Action::ToggleUi => self.show_ui = !self.show_ui,
+            Action::Settings => self.settings.open = !self.settings.open,
+            Action::Help => self.show_help = !self.show_help,
             Action::Fullscreen => {
                 let fs = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!fs));
             }
             Action::ExitFullscreen => {
-                if ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)) {
+                if self.show_help {
+                    self.show_help = false;
+                } else if self.settings.open {
+                    self.settings.open = false;
+                } else if ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)) {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false))
                 } else if self.view == View::Reader {
                     self.act(ctx, Action::Library);
@@ -461,6 +735,8 @@ impl App {
                 self.save_book();
                 self.book = None;
                 self.text = None;
+                self.next_armed = None;
+                self.toast = None;
                 if let Some(pr) = self
                     .rs
                     .renderer
@@ -499,9 +775,20 @@ impl App {
         let mut actions = Vec::new();
         let mut toc = false;
         let mut wheel = self.wheel_acc;
+        // Esc on an open menu only closes the menu.
+        let popup_open = egui::Popup::is_any_open(ctx);
         ctx.input(|i| {
             for ev in &i.events {
                 match ev {
+                    egui::Event::PointerButton {
+                        button,
+                        pressed: true,
+                        ..
+                    } => match button {
+                        egui::PointerButton::Extra1 => nav -= 1,
+                        egui::PointerButton::Extra2 => nav += 1,
+                        _ => {}
+                    },
                     egui::Event::MouseWheel { unit, delta, .. } => {
                         let step = match unit {
                             egui::MouseWheelUnit::Point => 80.0,
@@ -515,6 +802,10 @@ impl App {
                         modifiers,
                         ..
                     } => match key {
+                        Key::Space if modifiers.shift => nav -= 1,
+                        Key::Comma if modifiers.command => actions.push(Action::Settings),
+                        Key::Questionmark => actions.push(Action::Help),
+                        Key::Slash if modifiers.shift => actions.push(Action::Help),
                         Key::ArrowRight | Key::ArrowDown | Key::PageDown | Key::Space => nav += 1,
                         Key::ArrowLeft | Key::ArrowUp | Key::PageUp | Key::Backspace => nav -= 1,
                         Key::Home => actions.push(Action::First),
@@ -522,7 +813,7 @@ impl App {
                         Key::T => toc = true,
                         Key::Tab => actions.push(Action::ToggleUi),
                         Key::F | Key::F11 => actions.push(Action::Fullscreen),
-                        Key::Escape => actions.push(Action::ExitFullscreen),
+                        Key::Escape if !popup_open => actions.push(Action::ExitFullscreen),
                         Key::O if modifiers.command => actions.push(Action::OpenFile),
                         _ => {}
                     },
@@ -649,6 +940,12 @@ impl App {
             });
             ui.separator();
             lang_changed = language_menu(ui, language);
+            if ui.button("⚙").on_hover_text(t("set.title")).clicked() {
+                act = Some(Action::Settings);
+            }
+            if ui.button("?").on_hover_text(t("help.title")).clicked() {
+                act = Some(Action::Help);
+            }
         });
         if lang_changed {
             self.dirty = true;
@@ -762,20 +1059,18 @@ impl App {
                     act = Some(Action::ToggleRtl);
                 }
                 if ui
-                    .selectable_label(o.cover_alone, t("img.cover"))
-                    .on_hover_text(t("img.cover_tip"))
+                    .button(t("img.swap"))
+                    .on_hover_text(t("img.swap_tip"))
                     .clicked()
                 {
-                    act = Some(Action::ToggleCover);
+                    act = Some(Action::SwapPairs);
                 }
-                let forced = o.forced_single.contains(&b.page);
-                if ui
-                    .selectable_label(forced, t("img.single_here"))
-                    .on_hover_text(t("img.single_here_tip"))
-                    .clicked()
-                {
-                    act = Some(Action::ToggleForcedSingle);
-                }
+                ui.menu_button(t("view.menu"), |ui| {
+                    if let Some(a) = self.view_menu(ui, false) {
+                        act = Some(a);
+                        ui.close();
+                    }
+                });
                 ui.separator();
             }
             if ui
@@ -785,11 +1080,11 @@ impl App {
             {
                 act = Some(Action::ToggleQuality);
             }
-            ui.add_enabled(
-                self.filters.high_quality,
-                egui::Slider::new(&mut self.filters.sharpen, 0.0..=1.0).text(t("img.sharpen")),
-            );
             ui.menu_button(t("img.adjust"), |ui| {
+                ui.add_enabled(
+                    self.filters.high_quality,
+                    egui::Slider::new(&mut self.filters.sharpen, 0.0..=1.0).text(t("img.sharpen")),
+                );
                 ui.add(
                     egui::Slider::new(&mut self.filters.brightness, -0.3..=0.3)
                         .text(t("img.brightness")),
@@ -806,13 +1101,96 @@ impl App {
                 }
             });
             ui.separator();
-            if language_menu(ui, &mut self.store.language) {
-                self.dirty = true;
+            if ui.button("⚙").on_hover_text(t("set.title")).clicked() {
+                act = Some(Action::Settings);
+            }
+            if ui.button("?").on_hover_text(t("help.title")).clicked() {
+                act = Some(Action::Help);
             }
         });
         if let Some(a) = act {
             self.act(ui.ctx(), a);
         }
+    }
+
+    /// The "View" menu, also shown on right-click over the page.
+    fn view_menu(&self, ui: &mut egui::Ui, context: bool) -> Option<Action> {
+        let b = self.book.as_ref()?;
+        let mut act = None;
+        ui.set_min_width(230.0);
+        let from = match b.pref {
+            PrefSource::Default => t("view.from_default"),
+            PrefSource::Series => t("view.from_series"),
+            PrefSource::Book => t("view.from_book"),
+        };
+        ui.weak(from);
+        ui.separator();
+        for (f, key, k) in [
+            (Fit::Page, "fit.page", "1"),
+            (Fit::Width, "fit.width", "2"),
+            (Fit::Height, "fit.height", "3"),
+            (Fit::Original, "fit.original", "4"),
+        ] {
+            if ui
+                .selectable_label(b.fit == f, format!("{}   {k}", t(key)))
+                .clicked()
+            {
+                act = Some(Action::Fit(f));
+            }
+        }
+        ui.separator();
+        let o = &b.opts;
+        if ui
+            .selectable_label(o.mode == ViewMode::Double, t("img.double"))
+            .clicked()
+        {
+            act = Some(Action::ToggleDouble);
+        }
+        if ui.selectable_label(o.rtl, t("img.rtl")).clicked() {
+            act = Some(Action::ToggleRtl);
+        }
+        if ui
+            .selectable_label(o.cover_alone, t("img.cover"))
+            .on_hover_text(t("img.cover_tip"))
+            .clicked()
+        {
+            act = Some(Action::ToggleCover);
+        }
+        if ui
+            .button(t("img.swap"))
+            .on_hover_text(t("img.swap_tip"))
+            .clicked()
+        {
+            act = Some(Action::SwapPairs);
+        }
+        ui.separator();
+        if ui
+            .selectable_label(b.pref == PrefSource::Book, t("view.this_book_only"))
+            .on_hover_text(t("view.this_book_only_tip"))
+            .clicked()
+        {
+            act = Some(Action::ToggleOwn);
+        }
+        if ui
+            .button(t("view.reset_book"))
+            .on_hover_text(t("view.reset_book_tip"))
+            .clicked()
+        {
+            act = Some(Action::ResetBook);
+        }
+        if context {
+            ui.separator();
+            if ui.button(t("view.fullscreen")).clicked() {
+                act = Some(Action::Fullscreen);
+            }
+            if ui.button(format!("⚙ {}", t("set.title"))).clicked() {
+                act = Some(Action::Settings);
+            }
+            if ui.button(format!("📚 {}", t("lib.library"))).clicked() {
+                act = Some(Action::Library);
+            }
+        }
+        act
     }
 
     fn bottom_bar(&mut self, ui: &mut egui::Ui) {
@@ -838,61 +1216,113 @@ impl App {
 
     fn draw_pages(&mut self, ui: &mut egui::Ui) {
         let full = ui.max_rect();
-        ui.painter().rect_filled(full, 0.0, Color32::from_gray(18));
-        let Some(book) = &self.book else {
-            ui.centered_and_justified(|ui| {
-                ui.label(
-                    egui::RichText::new(format!("{}\n{}", t("welcome"), t("welcome.keys")))
-                        .size(16.0)
-                        .color(Color32::GRAY),
-                );
-            });
+        self.view_rect = full;
+        let dark = ui.visuals().dark_mode;
+        let vp = self.store.view.clone();
+        let backdrop = backdrop_color(vp.backdrop, dark);
+        ui.painter().rect_filled(full, 0.0, backdrop);
+        let filters = self.filters;
+        let max_dim = self.max_dim as f32;
+        let ppp = ui.ctx().pixels_per_point();
+        let Some(book) = &mut self.book else {
             return;
         };
         if let Some(e) = &self.error {
             ui.colored_label(Color32::LIGHT_RED, e);
         }
 
-        // Click left/right half to turn pages (direction follows reading order).
-        let resp = ui.interact(full, ui.scope_id().with("pages"), egui::Sense::click());
+        let resp = ui.interact(
+            full,
+            ui.scope_id().with("pages"),
+            egui::Sense::click_and_drag(),
+        );
 
         let spread = book.layout.spreads[book.layout.spread_of(book.page)];
         let (l, r) = spread.screen_order(book.opts.rtl);
-        let aspect = |p: usize| {
-            book.sizes[p]
-                .map(|(w, h)| w as f32 / h as f32)
-                .unwrap_or(0.7)
-        };
+        let size = |p: usize| book.sizes[p].unwrap_or((700, 1000));
         let slots: Vec<(usize, f32)> = [l, r]
             .into_iter()
             .flatten()
-            .map(|p| (p, aspect(p)))
+            .map(|p| {
+                let (w, h) = size(p);
+                (p, w as f32 / h.max(1) as f32)
+            })
             .collect();
-        // Fit the whole spread on screen, pages share a common height.
+        let gap = if slots.len() == 2 { vp.spread_gap } else { 0.0 };
         let total_aspect: f32 = slots.iter().map(|s| s.1).sum();
-        let h = full.height().min(full.width() / total_aspect);
-        let w_total = h * total_aspect;
-        let ppp = ui.ctx().pixels_per_point();
-        let snap = |v: f32| (v * ppp).round() / ppp;
-        let mut x = full.center().x - w_total / 2.0;
-        let y = full.center().y - h / 2.0;
+        let widest = slots.iter().map(|s| s.1).fold(0.0, f32::max);
+        // Pages of a spread share a common height.
+        let native_h = slots.iter().map(|s| size(s.0).1).max().unwrap_or(1000) as f32 / ppp;
+        let (fw, fh) = (full.width() - gap, full.height());
+        let mut h = match book.fit {
+            Fit::Page => fh.min(fw / total_aspect),
+            Fit::Width => fw / total_aspect,
+            Fit::Height => fh,
+            Fit::Original => native_h,
+        };
+        if !vp.upscale_small && book.fit != Fit::Original {
+            h = h.min(native_h);
+        }
+        h *= book.zoom;
+        // The page is drawn in one pass, so it cannot be larger than a GPU viewport.
+        let limit = max_dim * 0.98 / ppp / widest.max(1.0);
+        if h > limit {
+            book.zoom *= limit / h;
+            h = limit;
+        }
+        let w_total = h * total_aspect + gap;
+        let over = Vec2::new(
+            ((w_total - full.width()) / 2.0).max(0.0),
+            ((h - full.height()) / 2.0).max(0.0),
+        );
+        book.overflow = over;
+        if let Some(to) = book.pan_to.take() {
+            // Start where reading starts: top, and the right edge in RTL books.
+            let x = if book.opts.rtl { -over.x } else { over.x };
+            book.pan = match to {
+                PanTo::Start => Vec2::new(x, over.y),
+                PanTo::End => Vec2::new(-x, -over.y),
+            };
+        }
+        if resp.dragged() {
+            book.pan += resp.drag_delta();
+        }
+        book.pan = book.pan.clamp(-over, over);
 
+        let mut slide = 0.0;
+        let mut fade = 0.0;
+        if let Some((t0, sign)) = book.anim {
+            let t = t0.elapsed().as_secs_f32() / 0.16;
+            if t < 1.0 {
+                slide = sign * 36.0 * (1.0 - t) * (1.0 - t);
+                fade = 1.0 - t;
+                ui.ctx().request_repaint();
+            } else {
+                book.anim = None;
+            }
+        }
+
+        let snap = |v: f32| (v * ppp).round() / ppp;
+        let origin = full.center() + book.pan + Vec2::new(slide, 0.0) - Vec2::new(w_total, h) / 2.0;
+        let mut x = origin.x;
         let painter = ui.painter_at(full);
+        let mut rects = Vec::new();
         let renderer = self.rs.renderer.read();
         let pr = renderer.callback_resources.get::<PageRenderer>().unwrap();
         for (p, a) in &slots {
             let w = h * a;
             let rect = Rect::from_min_max(
-                egui::pos2(snap(x), snap(y)),
-                egui::pos2(snap(x + w), snap(y + h)),
+                egui::pos2(snap(x), snap(origin.y)),
+                egui::pos2(snap(x + w), snap(origin.y + h)),
             );
+            rects.push(rect);
             if let Some(g) = pr.pages.get(p) {
-                gpu::paint_page(&painter, rect, ppp, *p, g, self.filters);
+                gpu::paint_page(&painter, rect, ppp, *p, g, filters);
             } else {
                 painter.rect_stroke(
                     rect,
                     0.0,
-                    (1.0, Color32::from_gray(50)),
+                    (1.0, Color32::from_gray(90).gamma_multiply(0.5)),
                     egui::StrokeKind::Inside,
                 );
                 let msg = match &book.failed[*p] {
@@ -907,16 +1337,75 @@ impl App {
                     Color32::GRAY,
                 );
             }
-            x += w;
+            x += w + gap;
         }
         drop(renderer);
 
+        if vp.gutter_shadow && rects.len() == 2 {
+            gutter_shadow(&painter, rects[0], rects[1]);
+        }
+        if fade > 0.0 {
+            painter.rect_filled(full, 0.0, backdrop.gamma_multiply(fade * 0.7));
+        }
+        if vp.page_number {
+            let n = book.src.len();
+            let label = match spread.second {
+                Some(s) => format!(
+                    "{}–{} / {n}",
+                    spread.first.min(s) + 1,
+                    spread.first.max(s) + 1
+                ),
+                None => format!("{} / {n}", spread.first + 1),
+            };
+            let galley = painter.layout_no_wrap(
+                label,
+                egui::FontId::proportional(13.0),
+                Color32::from_gray(230),
+            );
+            let pos = egui::pos2(
+                full.center().x - galley.size().x / 2.0,
+                full.bottom() - galley.size().y - 14.0,
+            );
+            painter.rect_filled(
+                Rect::from_min_size(pos, galley.size()).expand2(Vec2::new(9.0, 4.0)),
+                10.0,
+                Color32::from_black_alpha(130),
+            );
+            painter.galley(pos, galley, Color32::WHITE);
+        }
+
+        let can_pan = over.x > 0.5 || over.y > 0.5;
+        if can_pan && resp.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        } else if can_pan && resp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+        }
+
+        let rtl = book.opts.rtl;
         if resp.clicked()
             && let Some(pos) = resp.interact_pointer_pos()
         {
-            let left_half = pos.x < full.center().x;
-            let rtl = book.opts.rtl;
-            self.go(if left_half == rtl { 1 } else { -1 });
+            let fr = (pos.x - full.left()) / full.width();
+            let left = match vp.click_zones {
+                ClickZones::Halves => Some(fr < 0.5),
+                ClickZones::Edges if fr < 0.3 => Some(true),
+                ClickZones::Edges if fr > 0.7 => Some(false),
+                _ => None,
+            };
+            if let Some(left) = left {
+                // the left side is "next" in a right-to-left book
+                self.go(if left == rtl { 1 } else { -1 });
+            }
+        }
+        let mut menu_act = None;
+        resp.context_menu(|ui| {
+            if let Some(a) = self.view_menu(ui, true) {
+                menu_act = Some(a);
+                ui.close();
+            }
+        });
+        if let Some(a) = menu_act {
+            self.act(ui.ctx(), a);
         }
     }
 }
@@ -990,6 +1479,44 @@ impl App {
         if fresh && !self.show_ui {
             ctx.request_repaint_after(Duration::from_millis(1900));
         }
+
+        if let Some((msg, at)) = &self.toast {
+            let age = at.elapsed();
+            let life = if self.next_armed.is_some() { 6.0 } else { 3.0 };
+            if age.as_secs_f32() > life {
+                self.toast = None;
+            } else {
+                let lift = if show_bottom { 64.0 } else { 28.0 };
+                egui::Area::new(egui::Id::unique("reader-toast"))
+                    .anchor(egui::Align2::CENTER_BOTTOM, Vec2::new(0.0, -lift))
+                    .order(egui::Order::Tooltip)
+                    .interactable(false)
+                    .show(&ctx, |ui| {
+                        egui::Frame::NONE
+                            .fill(Color32::from_black_alpha(200))
+                            .corner_radius(12)
+                            .inner_margin(egui::Margin::symmetric(16, 9))
+                            .show(ui, |ui| {
+                                ui.label(egui::RichText::new(msg).color(Color32::WHITE).size(15.0));
+                            });
+                    });
+                ctx.request_repaint_after(Duration::from_millis(250));
+            }
+        }
+
+        // In fullscreen the mouse cursor hides after a moment of stillness.
+        let moved = ctx.input(|i| i.pointer.delta() != Vec2::ZERO || i.pointer.any_down());
+        if moved {
+            self.pointer_moved = Instant::now();
+        }
+        let fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+        if fullscreen && !show_top && !show_bottom && !self.settings.open && !self.show_help {
+            if self.pointer_moved.elapsed() > Duration::from_secs(2) {
+                ctx.set_cursor_icon(egui::CursorIcon::None);
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(2100));
+            }
+        }
     }
 
     fn library(&mut self, ui: &mut egui::Ui) {
@@ -1036,6 +1563,7 @@ impl App {
                 self.store.ui_theme = th;
                 self.dirty = true;
             }
+            library_view::Action::Settings => self.settings.open = !self.settings.open,
             library_view::Action::Language(l) => {
                 i18n::set_language(l.as_deref());
                 self.store.language = l;
@@ -1046,6 +1574,7 @@ impl App {
 
     fn handle_library_input(&mut self, ctx: &egui::Context) {
         let mut actions = Vec::new();
+        let popup_open = egui::Popup::is_any_open(ctx);
         ctx.input(|i| {
             for ev in &i.events {
                 if let egui::Event::Key {
@@ -1057,8 +1586,9 @@ impl App {
                 {
                     match key {
                         Key::F11 => actions.push(Action::Fullscreen),
-                        Key::Escape => actions.push(Action::ExitFullscreen),
+                        Key::Escape if !popup_open => actions.push(Action::ExitFullscreen),
                         Key::O if modifiers.command => actions.push(Action::OpenFile),
+                        Key::Comma if modifiers.command => actions.push(Action::Settings),
                         _ => {}
                     }
                 }
@@ -1069,6 +1599,67 @@ impl App {
         });
         for a in actions {
             self.act(ctx, a);
+        }
+    }
+
+    /// The most recently read book that still exists (for "open the last book on start").
+    fn last_book(&self) -> Option<PathBuf> {
+        self.store
+            .books
+            .iter()
+            .filter(|(_, b)| b.last_opened > 0)
+            .max_by_key(|(_, b)| b.last_opened)
+            .map(|(k, _)| PathBuf::from(k))
+            .filter(|p| p.exists())
+    }
+
+    fn settings_window(&mut self, ctx: &egui::Context) {
+        if !self.settings.open {
+            return;
+        }
+        let before_view = (self.store.view.clone(), self.store.default_layout.clone());
+        let out = settings_view::show(ctx, &mut self.settings, &mut self.store, &mut self.filters);
+        if out.changed {
+            self.dirty = true;
+        }
+        if (self.store.view.clone(), self.store.default_layout.clone()) != before_view {
+            self.reapply_prefs();
+        }
+        for r in out.requests {
+            match r {
+                settings_view::Request::AddRoot => {
+                    if let Some(p) = rfd::FileDialog::new().pick_folder()
+                        && !self.store.roots.contains(&p)
+                    {
+                        self.store.roots.push(p);
+                        self.bg.rescan(ctx, self.store.roots.clone());
+                        self.dirty = true;
+                    }
+                }
+                settings_view::Request::RemoveRoot(r) => {
+                    self.store.roots.retain(|x| x != &r);
+                    self.store.entries.retain(|e| !e.path.starts_with(&r));
+                    self.dirty = true;
+                }
+                settings_view::Request::ClearHistory => {
+                    for b in self.store.books.values_mut() {
+                        b.page = 0;
+                        b.text_offset = 0;
+                        b.finished = false;
+                        b.last_opened = 0;
+                    }
+                    self.save_book();
+                }
+                settings_view::Request::OpenDataFolder => {
+                    let dir = manga_readers_room::settings::data_dir();
+                    let _ = std::fs::create_dir_all(&dir);
+                    #[cfg(windows)]
+                    let cmd = "explorer";
+                    #[cfg(not(windows))]
+                    let cmd = "xdg-open";
+                    let _ = std::process::Command::new(cmd).arg(&dir).spawn();
+                }
+            }
         }
     }
 
@@ -1094,7 +1685,14 @@ enum Action {
     ToggleDouble,
     ToggleRtl,
     ToggleCover,
-    ToggleForcedSingle,
+    SwapPairs,
+    Fit(Fit),
+    ZoomReset,
+    ToggleOwn,
+    ResetBook,
+    Volume(isize),
+    Settings,
+    Help,
     ToggleQuality,
     ToggleUi,
     Fullscreen,
@@ -1147,9 +1745,21 @@ impl eframe::App for App {
         } else {
             self.reader(ui);
         }
+        self.settings_window(&ctx);
+        if self.show_help {
+            help_window(&ctx, &mut self.show_help);
+        }
 
-        if self.dirty && self.last_save.elapsed() > Duration::from_secs(3) {
-            self.save_book();
+        // Save shortly after the reader stops turning pages (and at least every 3 s while
+        // turning), so a crash or power cut loses at most a page or two.
+        if self.dirty {
+            if self.last_turn.elapsed() >= Duration::from_millis(800)
+                || self.last_save.elapsed() >= Duration::from_secs(3)
+            {
+                self.save_book();
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(850));
+            }
         }
         if let Some(t) = self.turned_at.take() {
             log::debug!("page turn handled in {:?}", t.elapsed());
@@ -1157,7 +1767,8 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self) {
-        self.save_book();
+        self.sync_book_state();
+        self.store.save_now();
     }
 }
 
@@ -1192,4 +1803,88 @@ fn language_menu(ui: &mut egui::Ui, language: &mut Option<String>) -> bool {
         }
         None => false,
     }
+}
+
+fn backdrop_color(b: Backdrop, dark: bool) -> Color32 {
+    match b {
+        Backdrop::Theme if dark => Color32::from_rgb(14, 14, 20),
+        Backdrop::Theme | Backdrop::Paper => Color32::from_rgb(236, 229, 214),
+        Backdrop::Black => Color32::BLACK,
+        Backdrop::Gray => Color32::from_gray(58),
+    }
+}
+
+/// A soft shadow at the binding, so a two-page spread reads like an open book.
+fn gutter_shadow(painter: &egui::Painter, left: Rect, right: Rect) {
+    let mut mesh = egui::Mesh::default();
+    let mut band = |r: Rect, seam_on_right: bool| {
+        let w = r.width() * 0.06;
+        let (x0, x1) = if seam_on_right {
+            (r.right() - w, r.right())
+        } else {
+            (r.left(), r.left() + w)
+        };
+        let clear = Color32::TRANSPARENT;
+        let dark = Color32::from_black_alpha(70);
+        let (c0, c1) = if seam_on_right {
+            (clear, dark)
+        } else {
+            (dark, clear)
+        };
+        let i = mesh.vertices.len() as u32;
+        mesh.colored_vertex(egui::pos2(x0, r.top()), c0);
+        mesh.colored_vertex(egui::pos2(x1, r.top()), c1);
+        mesh.colored_vertex(egui::pos2(x1, r.bottom()), c1);
+        mesh.colored_vertex(egui::pos2(x0, r.bottom()), c0);
+        mesh.add_triangle(i, i + 1, i + 2);
+        mesh.add_triangle(i, i + 2, i + 3);
+    };
+    band(left, true);
+    band(right, false);
+    painter.add(egui::Shape::mesh(mesh));
+}
+
+/// The keyboard and mouse cheat sheet (`?`).
+fn help_window(ctx: &egui::Context, open: &mut bool) {
+    const ROWS: &[(&str, &str)] = &[
+        ("← →", "help.arrows"),
+        ("Space / Shift+Space", "help.space"),
+        ("🖱 wheel", "help.wheel"),
+        ("🖱 ◀ ▶", "help.mouse_side"),
+        ("🖱 click", "help.click"),
+        ("🖱 right", "help.right_click"),
+        ("Home / End", "help.home_end"),
+        ("[ / ]", "help.volume"),
+        ("D", "img.double"),
+        ("R", "img.rtl"),
+        ("C", "help.swap"),
+        ("1 2 3 4", "help.fit"),
+        ("Ctrl+wheel  + − 0", "help.zoom"),
+        ("drag", "help.drag"),
+        ("Q", "img.hq"),
+        ("F / F11", "help.fullscreen"),
+        ("Tab", "help.tab"),
+        ("Esc", "help.esc"),
+        ("Ctrl+,", "set.title"),
+    ];
+    egui::Window::new(t("help.title"))
+        .open(open)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+        .show(ctx, |ui| {
+            egui::Grid::new("help-grid")
+                .num_columns(2)
+                .spacing([18.0, 6.0])
+                .striped(true)
+                .show(ui, |ui| {
+                    for (k, v) in ROWS {
+                        ui.monospace(*k);
+                        ui.label(t(v));
+                        ui.end_row();
+                    }
+                });
+            ui.add_space(6.0);
+            ui.weak(t("help.no_double_click"));
+        });
 }

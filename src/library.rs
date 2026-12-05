@@ -42,6 +42,47 @@ impl Entry {
     }
 }
 
+/// Key that groups the volumes of one series (same folder, same normalised name).
+pub fn series_key(path: &Path) -> String {
+    let (series, _) = split_series(&display_title(path));
+    let parent = path
+        .parent()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    format!("{parent}|{}", series.to_lowercase())
+}
+
+/// The volume after (`delta` = 1) or before (-1) `path` in its series, among known books.
+pub fn neighbour_volume(entries: &[Entry], path: &Path, delta: isize) -> Option<PathBuf> {
+    let key = series_key(path);
+    let mut vols: Vec<&Entry> = entries
+        .iter()
+        .filter(|e| e.kind == Kind::Comic && series_key(&e.path) == key)
+        .collect();
+    vols.sort_by(|a, b| {
+        a.volume
+            .cmp(&b.volume)
+            .then_with(|| natord::compare_ignore_case(&a.title, &b.title))
+    });
+    let i = vols.iter().position(|e| e.path == path)? as isize + delta;
+    (i >= 0)
+        .then(|| vols.get(i as usize).map(|e| e.path.clone()))
+        .flatten()
+}
+
+/// Like [`neighbour_volume`], but looks at the files next to the book on disk, so it
+/// also works for books outside the library folders.
+pub fn neighbour_on_disk(path: &Path, delta: isize) -> Option<PathBuf> {
+    let dir = path.parent()?;
+    let entries: Vec<Entry> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|d| d.path())
+        .filter_map(|p| classify(&p).map(|k| Entry::new(&p, k, 0)))
+        .collect();
+    neighbour_volume(&entries, path, delta)
+}
+
 pub fn display_title(path: &Path) -> String {
     let name = if path.is_dir() {
         path.file_name()
@@ -262,6 +303,35 @@ pub fn make_thumbnail(path: &Path, height: u32) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn next_volume_in_same_series() {
+        let e = |p: &str| Entry::new(Path::new(p), Kind::Comic, 0);
+        let list = vec![
+            e("/m/Berserk 10.zip"),
+            e("/m/Berserk 2.zip"),
+            e("/m/Berserk 1.zip"),
+            e("/m/Other 1.zip"),
+            e("/n/Berserk 3.zip"),
+        ];
+        let p = |s: &str| Some(PathBuf::from(s));
+        assert_eq!(
+            neighbour_volume(&list, Path::new("/m/Berserk 2.zip"), 1),
+            p("/m/Berserk 10.zip")
+        );
+        assert_eq!(
+            neighbour_volume(&list, Path::new("/m/Berserk 2.zip"), -1),
+            p("/m/Berserk 1.zip")
+        );
+        assert_eq!(
+            neighbour_volume(&list, Path::new("/m/Berserk 10.zip"), 1),
+            None
+        );
+        assert_eq!(
+            neighbour_volume(&list, Path::new("/m/Berserk 1.zip"), -1),
+            None
+        );
+    }
 
     #[test]
     fn series_split() {

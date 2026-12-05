@@ -265,6 +265,7 @@ pub enum Action {
     OpenFile,
     Theme(UiTheme),
     Language(Option<String>),
+    Settings,
 }
 
 pub struct LibraryView {
@@ -585,7 +586,14 @@ impl LibraryView {
                         action = Some(Action::Rescan);
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        // Right to left: language, theme, then "open file".
+                        // Right to left: settings, language, theme, then "open file".
+                        if ui
+                            .button("⚙")
+                            .on_hover_text(format!("{} (Ctrl+,)", t("set.title")))
+                            .clicked()
+                        {
+                            action = Some(Action::Settings);
+                        }
                         ui.menu_button(format!("🌐 {}", i18n::current().native), |ui| {
                             let sys = i18n::LANGS[i18n::system_lang()].native;
                             if ui

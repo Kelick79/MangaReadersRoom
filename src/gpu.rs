@@ -243,7 +243,7 @@ impl egui_wgpu::CallbackTrait for PagePaint {
 
     fn paint(
         &self,
-        _info: egui::PaintCallbackInfo,
+        info: egui::PaintCallbackInfo,
         pass: &mut wgpu::RenderPass<'static>,
         res: &egui_wgpu::CallbackResources,
     ) {
@@ -253,6 +253,18 @@ impl egui_wgpu::CallbackTrait for PagePaint {
         let Some(p) = r.pages.get(&self.index) else {
             return;
         };
+        // egui clamps the viewport to the window, which would squash a zoomed page that
+        // sticks out. Use the real rectangle; the scissor (clip rect) still crops it.
+        let v = info.viewport;
+        let ppp = info.pixels_per_point;
+        pass.set_viewport(
+            v.min.x * ppp,
+            v.min.y * ppp,
+            v.width() * ppp,
+            v.height() * ppp,
+            0.0,
+            1.0,
+        );
         pass.set_pipeline(&r.pipeline);
         pass.set_bind_group(0, &p.bind_group, &[]);
         pass.draw(0..3, 0..1);

@@ -8,12 +8,12 @@
 ; * The uninstaller removes every file and registry entry it created, then asks whether to
 ;   delete the reading data (%APPDATA%\MangaReadersRoom: library, positions, settings).
 ;
-; Build: ISCC /DAppVersion=0.1.0 packaging\installer\MangaReadersRoom.iss
+; Build: ISCC /DAppVersion=0.2.0 packaging\installer\MangaReadersRoom.iss
 
 #define AppName "MangaReadersRoom"
 #define AppExe "MangaReadersRoom.exe"
 #ifndef AppVersion
-  #define AppVersion "0.1.0"
+  #define AppVersion "0.2.0"
 #endif
 #define Lang(Name) FileExists(AddBackslash(CompilerPath) + "Languages\" + Name + ".isl")
 
