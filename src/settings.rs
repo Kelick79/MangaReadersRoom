@@ -34,6 +34,20 @@ pub struct BookState {
     /// Text novels: byte offset of the first character on screen.
     #[serde(default)]
     pub text_offset: usize,
+    /// The last page (or spread) was on screen.
+    #[serde(default)]
+    pub finished: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum UiTheme {
+    /// Follow Windows' light/dark setting.
+    #[default]
+    System,
+    /// "Night library": deep indigo.
+    Night,
+    /// "Day library": warm paper and wood.
+    Day,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -102,6 +116,14 @@ pub struct Store {
     /// UI language code; `None` follows the OS language.
     #[serde(default)]
     pub language: Option<String>,
+    #[serde(default)]
+    pub ui_theme: UiTheme,
+    /// Library folders that are scanned for books.
+    #[serde(default)]
+    pub roots: Vec<PathBuf>,
+    /// Every known book (scanned or opened at least once).
+    #[serde(default)]
+    pub entries: Vec<crate::library::Entry>,
     pub books: HashMap<String, BookState>,
     #[serde(skip)]
     path: PathBuf,
@@ -135,7 +157,42 @@ impl Store {
         }
     }
 
+    /// Reading progress 0..=1 of a book, if it was ever opened.
+    pub fn progress(&self, book: &Path) -> Option<f32> {
+        let b = self.books.get(&Self::key(book))?;
+        if b.finished {
+            return Some(1.0);
+        }
+        if b.page_count == 0 {
+            return Some(0.0);
+        }
+        let done = if b.text_offset > 0 {
+            b.text_offset as f32 / b.page_count as f32
+        } else if b.page_count > 1 {
+            b.page as f32 / (b.page_count - 1) as f32
+        } else {
+            1.0
+        };
+        Some(done.clamp(0.0, 1.0))
+    }
+
+    /// Add a book to the library if it is not there yet.
+    pub fn remember(&mut self, path: &Path, kind: crate::library::Kind) {
+        if !self.entries.iter().any(|e| e.path == path) {
+            let now = now_secs();
+            self.entries
+                .push(crate::library::Entry::new(path, kind, now));
+        }
+    }
+
     pub fn key(book: &Path) -> String {
         book.to_string_lossy().into_owned()
     }
+}
+
+pub fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }

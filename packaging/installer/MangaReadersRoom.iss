@@ -1,0 +1,213 @@
+; MangaReadersRoom installer (Inno Setup 6.3+ / 7)
+;
+; * Installs per user, without admin rights, to %LOCALAPPDATA%\Programs\MangaReadersRoom
+;   (an "all users" install is offered only if the user asks for it).
+; * Adds a Start menu entry, "Open with" entries for comic / text / image files and an
+;   "Open with MangaReadersRoom" item on folders. It never takes over a file type: Windows
+;   asks the user which app to use.
+; * The uninstaller removes every file and registry entry it created, then asks whether to
+;   delete the reading data (%APPDATA%\MangaReadersRoom: library, positions, settings).
+;
+; Build: ISCC /DAppVersion=0.1.0 packaging\installer\MangaReadersRoom.iss
+
+#define AppName "MangaReadersRoom"
+#define AppExe "MangaReadersRoom.exe"
+#ifndef AppVersion
+  #define AppVersion "0.1.0"
+#endif
+#define Lang(Name) FileExists(AddBackslash(CompilerPath) + "Languages\" + Name + ".isl")
+
+[Setup]
+AppId={{8F3C2A51-6B2E-4C1D-9A7E-3D5B1F0C9E42}
+AppName={#AppName}
+AppVersion={#AppVersion}
+AppVerName={#AppName} {#AppVersion}
+AppPublisher={#AppName}
+AppPublisherURL=https://github.com/Kelick79/MangaReadersRoom
+DefaultDirName={autopf}\{#AppName}
+DisableProgramGroupPage=yes
+PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=dialog
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+ChangesAssociations=yes
+CloseApplications=yes
+WizardStyle=modern
+SetupIconFile=..\icons\app.ico
+UninstallDisplayIcon={app}\{#AppExe}
+UninstallDisplayName={#AppName}
+OutputDir=..\..\dist
+OutputBaseFilename={#AppName}-{#AppVersion}-setup-x64
+Compression=lzma2/max
+SolidCompression=yes
+ShowLanguageDialog=auto
+
+[Languages]
+Name: "en"; MessagesFile: "compiler:Default.isl"
+#if Lang("Korean")
+Name: "ko"; MessagesFile: "compiler:Languages\Korean.isl"
+#endif
+#if Lang("Japanese")
+Name: "ja"; MessagesFile: "compiler:Languages\Japanese.isl"
+#endif
+#if Lang("ChineseSimplified")
+Name: "zhHans"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
+#endif
+#if Lang("ChineseTraditional")
+Name: "zhHant"; MessagesFile: "compiler:Languages\ChineseTraditional.isl"
+#endif
+#if Lang("Spanish")
+Name: "es"; MessagesFile: "compiler:Languages\Spanish.isl"
+#endif
+#if Lang("BrazilianPortuguese")
+Name: "ptBR"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
+#endif
+#if Lang("French")
+Name: "fr"; MessagesFile: "compiler:Languages\French.isl"
+#endif
+#if Lang("German")
+Name: "de"; MessagesFile: "compiler:Languages\German.isl"
+#endif
+#if Lang("Russian")
+Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
+#endif
+
+[CustomMessages]
+en.OpenFolder=Open with MangaReadersRoom
+en.FolderTask=Add "Open with MangaReadersRoom" to folders
+en.DeleteData=Also delete your library, reading positions and settings?%n%n(%1)
+en.ComicFile=Comic book archive
+en.TextFile=Text novel
+#if Lang("Korean")
+ko.OpenFolder=MangaReadersRoom으로 열기
+ko.FolderTask=폴더 메뉴에 "MangaReadersRoom으로 열기" 추가
+ko.DeleteData=서재 목록, 읽던 위치, 설정도 함께 지울까요?%n%n(%1)
+ko.ComicFile=만화 압축 파일
+ko.TextFile=텍스트 소설
+#endif
+#if Lang("Japanese")
+ja.OpenFolder=MangaReadersRoom で開く
+ja.FolderTask=フォルダーのメニューに「MangaReadersRoom で開く」を追加
+ja.DeleteData=ライブラリ、読書位置、設定も削除しますか?%n%n(%1)
+ja.ComicFile=コミック アーカイブ
+ja.TextFile=テキスト小説
+#endif
+#if Lang("ChineseSimplified")
+zhHans.OpenFolder=用 MangaReadersRoom 打开
+zhHans.FolderTask=在文件夹菜单中添加“用 MangaReadersRoom 打开”
+zhHans.DeleteData=同时删除书库、阅读位置和设置吗?%n%n(%1)
+zhHans.ComicFile=漫画压缩包
+zhHans.TextFile=文本小说
+#endif
+#if Lang("ChineseTraditional")
+zhHant.OpenFolder=用 MangaReadersRoom 開啟
+zhHant.FolderTask=在資料夾選單中加入「用 MangaReadersRoom 開啟」
+zhHant.DeleteData=同時刪除書庫、閱讀位置和設定嗎?%n%n(%1)
+zhHant.ComicFile=漫畫壓縮檔
+zhHant.TextFile=文字小說
+#endif
+#if Lang("Spanish")
+es.OpenFolder=Abrir con MangaReadersRoom
+es.FolderTask=Añadir "Abrir con MangaReadersRoom" a las carpetas
+es.DeleteData=¿Borrar también tu biblioteca, posiciones de lectura y ajustes?%n%n(%1)
+es.ComicFile=Archivo de cómic
+es.TextFile=Novela de texto
+#endif
+#if Lang("BrazilianPortuguese")
+ptBR.OpenFolder=Abrir com MangaReadersRoom
+ptBR.FolderTask=Adicionar "Abrir com MangaReadersRoom" às pastas
+ptBR.DeleteData=Apagar também sua biblioteca, posições de leitura e configurações?%n%n(%1)
+ptBR.ComicFile=Arquivo de quadrinhos
+ptBR.TextFile=Romance em texto
+#endif
+#if Lang("French")
+fr.OpenFolder=Ouvrir avec MangaReadersRoom
+fr.FolderTask=Ajouter « Ouvrir avec MangaReadersRoom » aux dossiers
+fr.DeleteData=Supprimer aussi votre bibliothèque, vos positions de lecture et vos réglages ?%n%n(%1)
+fr.ComicFile=Archive de bande dessinée
+fr.TextFile=Roman texte
+#endif
+#if Lang("German")
+de.OpenFolder=Mit MangaReadersRoom öffnen
+de.FolderTask=„Mit MangaReadersRoom öffnen“ zu Ordnern hinzufügen
+de.DeleteData=Auch Bibliothek, Lesepositionen und Einstellungen löschen?%n%n(%1)
+de.ComicFile=Comic-Archiv
+de.TextFile=Textroman
+#endif
+#if Lang("Russian")
+ru.OpenFolder=Открыть в MangaReadersRoom
+ru.FolderTask=Добавить «Открыть в MangaReadersRoom» в меню папок
+ru.DeleteData=Удалить также библиотеку, позиции чтения и настройки?%n%n(%1)
+ru.ComicFile=Архив комикса
+ru.TextFile=Текстовый роман
+#endif
+
+[Tasks]
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+Name: "folder"; Description: "{cm:FolderTask}"
+
+[Files]
+Source: "..\..\target\release\mrr.exe"; DestDir: "{app}"; DestName: "{#AppExe}"; Flags: ignoreversion
+Source: "..\icons\comic.ico"; DestDir: "{app}\icons"; Flags: ignoreversion
+Source: "..\icons\text.ico"; DestDir: "{app}\icons"; Flags: ignoreversion
+
+[Icons]
+Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
+
+[Registry]
+; HKA = HKCU for a per-user install, HKLM for an all-users install.
+; --- ProgIDs (icons + open command) ---
+Root: HKA; Subkey: "Software\Classes\MangaReadersRoom.Comic"; ValueType: string; ValueData: "{cm:ComicFile}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\MangaReadersRoom.Comic\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\comic.ico"
+Root: HKA; Subkey: "Software\Classes\MangaReadersRoom.Comic\shell\open\command"; ValueType: string; ValueData: """{app}\{#AppExe}"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\MangaReadersRoom.Text"; ValueType: string; ValueData: "{cm:TextFile}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\MangaReadersRoom.Text\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\text.ico"
+Root: HKA; Subkey: "Software\Classes\MangaReadersRoom.Text\shell\open\command"; ValueType: string; ValueData: """{app}\{#AppExe}"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\MangaReadersRoom.Image"; ValueType: string; ValueData: "{#AppName}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\MangaReadersRoom.Image\DefaultIcon"; ValueType: string; ValueData: "{app}\{#AppExe},0"
+Root: HKA; Subkey: "Software\Classes\MangaReadersRoom.Image\shell\open\command"; ValueType: string; ValueData: """{app}\{#AppExe}"" ""%1"""
+; --- "Open with" lists (never the default; Windows lets the user choose) ---
+Root: HKA; Subkey: "Software\Classes\.cbz\OpenWithProgids"; ValueType: string; ValueName: "MangaReadersRoom.Comic"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.zip\OpenWithProgids"; ValueType: string; ValueName: "MangaReadersRoom.Comic"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.txt\OpenWithProgids"; ValueType: string; ValueName: "MangaReadersRoom.Text"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.jpg\OpenWithProgids"; ValueType: string; ValueName: "MangaReadersRoom.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.jpeg\OpenWithProgids"; ValueType: string; ValueName: "MangaReadersRoom.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.png\OpenWithProgids"; ValueType: string; ValueName: "MangaReadersRoom.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.webp\OpenWithProgids"; ValueType: string; ValueName: "MangaReadersRoom.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.gif\OpenWithProgids"; ValueType: string; ValueName: "MangaReadersRoom.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.bmp\OpenWithProgids"; ValueType: string; ValueName: "MangaReadersRoom.Image"; ValueData: ""; Flags: uninsdeletevalue
+; --- Application registration (shows up in "Open with" and Default apps settings) ---
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "{#AppName}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\shell\open\command"; ValueType: string; ValueData: """{app}\{#AppExe}"" ""%1"""
+Root: HKA; Subkey: "Software\{#AppName}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\{#AppName}\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "{#AppName}"
+Root: HKA; Subkey: "Software\{#AppName}\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Manga, comic and novel reader"
+Root: HKA; Subkey: "Software\{#AppName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".cbz"; ValueData: "MangaReadersRoom.Comic"
+Root: HKA; Subkey: "Software\{#AppName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".zip"; ValueData: "MangaReadersRoom.Comic"
+Root: HKA; Subkey: "Software\{#AppName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".txt"; ValueData: "MangaReadersRoom.Text"
+Root: HKA; Subkey: "Software\{#AppName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".jpg"; ValueData: "MangaReadersRoom.Image"
+Root: HKA; Subkey: "Software\{#AppName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".png"; ValueData: "MangaReadersRoom.Image"
+Root: HKA; Subkey: "Software\{#AppName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".webp"; ValueData: "MangaReadersRoom.Image"
+Root: HKA; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "{#AppName}"; ValueData: "Software\{#AppName}\Capabilities"; Flags: uninsdeletevalue
+; --- Folder context menu ---
+Root: HKA; Subkey: "Software\Classes\Directory\shell\{#AppName}"; ValueType: string; ValueData: "{cm:OpenFolder}"; Flags: uninsdeletekey; Tasks: folder
+Root: HKA; Subkey: "Software\Classes\Directory\shell\{#AppName}"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\{#AppExe},0"; Tasks: folder
+Root: HKA; Subkey: "Software\Classes\Directory\shell\{#AppName}\command"; ValueType: string; ValueData: """{app}\{#AppExe}"" ""%1"""; Tasks: folder
+
+[Run]
+Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  DataDir: String;
+begin
+  if CurUninstallStep = usPostUninstall then
+  begin
+    DataDir := ExpandConstant('{userappdata}\{#AppName}');
+    if DirExists(DataDir) and (not UninstallSilent) then
+      if MsgBox(FmtMessage(CustomMessage('DeleteData'), [DataDir]), mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+        DelTree(DataDir, True, True, True);
+  end;
+end;

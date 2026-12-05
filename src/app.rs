@@ -11,8 +11,11 @@ use manga_readers_room::settings::{BookState, Store};
 use manga_readers_room::source::{self, PageSource};
 
 use crate::gpu::{self, Filters, PageRenderer};
+use crate::library_view::{self, Background, LibraryView};
 use crate::text_view::{self, TextBook};
 use manga_readers_room::i18n::{self, t, tf};
+use manga_readers_room::library::Kind;
+use manga_readers_room::settings::UiTheme;
 use manga_readers_room::settings::{TextFont, TextTheme};
 
 /// Keep at most this much page texture data on the GPU.
@@ -42,12 +45,24 @@ pub struct App {
     font_name: String,
     last_title: String,
     filters: Filters,
+    /// Reading bars pinned open (Tab). Otherwise they appear near the window edges.
     show_ui: bool,
+    opened_at: Instant,
     error: Option<String>,
     last_save: Instant,
     dirty: bool,
     turned_at: Option<Instant>,
     wheel_acc: f32,
+    view: View,
+    lib: LibraryView,
+    bg: Background,
+    applied_theme: Option<UiTheme>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum View {
+    Library,
+    Reader,
 }
 
 impl App {
@@ -61,6 +76,10 @@ impl App {
         let ctx = cc.egui_ctx.clone();
         let decoder = Decoder::new(max_dim, move || ctx.request_repaint());
         let store = Store::load();
+        let mut bg = Background::new(&cc.egui_ctx);
+        if !store.roots.is_empty() {
+            bg.rescan(&cc.egui_ctx, store.roots.clone());
+        }
         i18n::set_language(store.language.as_deref());
         // On a software rasterizer (VM, remote desktop without GPU) the 8x8-tap shader is
         // too slow, so start in bilinear mode there. The user can still press Q.
@@ -82,12 +101,17 @@ impl App {
             font_name: String::new(),
             last_title: String::new(),
             filters,
-            show_ui: true,
+            show_ui: false,
+            opened_at: Instant::now(),
             error: None,
             last_save: Instant::now(),
             dirty: false,
             turned_at: None,
             wheel_acc: 0.0,
+            view: View::Library,
+            lib: LibraryView::new(),
+            bg,
+            applied_theme: None,
         };
         if let Some(p) = initial {
             app.open(&p);
@@ -110,10 +134,13 @@ impl App {
                 .unwrap_or(0);
             match TextBook::open(path, saved) {
                 Ok(t) => {
+                    self.store.remember(&t.path, Kind::Novel);
                     self.text = Some(t);
                     self.book = None;
                     self.error = None;
                     self.dirty = true;
+                    self.view = View::Reader;
+                    self.opened_at = Instant::now();
                 }
                 Err(e) => self.error = Some(e.to_string()),
             }
@@ -122,6 +149,7 @@ impl App {
         match source::open(path) {
             Ok((src, start)) if !src.is_empty() => {
                 let src: Arc<dyn PageSource> = Arc::from(src);
+                self.store.remember(src.id(), Kind::Comic);
                 let key = Store::key(src.id());
                 let saved = self.store.books.get(&key).cloned();
                 let opts = saved
@@ -158,6 +186,8 @@ impl App {
                 });
                 self.error = None;
                 self.dirty = true;
+                self.view = View::Reader;
+                self.opened_at = Instant::now();
             }
             Ok(_) => self.error = Some(tf("err.no_images", &[&path.display().to_string()])),
             Err(e) => self.error = Some(e.to_string()),
@@ -178,6 +208,7 @@ impl App {
                     layout: b.opts.clone(),
                     last_opened: now,
                     text_offset: 0,
+                    finished: b.layout.spread_of(b.page) + 1 >= b.layout.spreads.len(),
                 },
             );
         }
@@ -188,6 +219,8 @@ impl App {
                 .unwrap_or(0);
             let e = self.store.books.entry(Store::key(&t.path)).or_default();
             e.text_offset = t.offset();
+            e.page_count = t.doc.total_len();
+            e.finished = t.at_end();
             e.last_opened = now;
         }
         self.store.high_quality = self.filters.high_quality;
@@ -418,7 +451,26 @@ impl App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!fs));
             }
             Action::ExitFullscreen => {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false))
+                if ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)) {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false))
+                } else if self.view == View::Reader {
+                    self.act(ctx, Action::Library);
+                }
+            }
+            Action::Library => {
+                self.save_book();
+                self.book = None;
+                self.text = None;
+                if let Some(pr) = self
+                    .rs
+                    .renderer
+                    .write()
+                    .callback_resources
+                    .get_mut::<PageRenderer>()
+                {
+                    pr.pages.clear();
+                }
+                self.view = View::Library;
             }
             Action::OpenFile => {
                 if let Some(p) = rfd::FileDialog::new()
@@ -516,6 +568,13 @@ impl App {
         let mut lang_changed = false;
         let before = st.clone();
         ui.horizontal_wrapped(|ui| {
+            if ui
+                .button(format!("📚 {}", t("lib.library")))
+                .on_hover_text("Esc")
+                .clicked()
+            {
+                act = Some(Action::Library);
+            }
             if ui
                 .button(t("btn.open_file"))
                 .on_hover_text("Ctrl+O")
@@ -673,6 +732,13 @@ impl App {
     fn top_bar(&mut self, ui: &mut egui::Ui) {
         let mut act = None;
         ui.horizontal_wrapped(|ui| {
+            if ui
+                .button(format!("📚 {}", t("lib.library")))
+                .on_hover_text("Esc")
+                .clicked()
+            {
+                act = Some(Action::Library);
+            }
             if ui
                 .button(t("btn.open_file"))
                 .on_hover_text("Ctrl+O")
@@ -855,6 +921,173 @@ impl App {
     }
 }
 
+impl App {
+    fn reader(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let text_mode = self.text.is_some();
+        // The page always gets the whole window; the bars float over it so nothing
+        // reflows when they come and go.
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE)
+            .show(ui, |ui| {
+                if text_mode {
+                    self.draw_text(ui)
+                } else {
+                    self.draw_pages(ui)
+                }
+            });
+
+        let screen = ctx.content_rect();
+        let pointer = ctx.input(|i| i.pointer.latest_pos());
+        let near = |top: bool| {
+            pointer.is_some_and(|p| {
+                screen.contains(p)
+                    && if top {
+                        p.y < screen.top() + 64.0
+                    } else {
+                        p.y > screen.bottom() - 56.0
+                    }
+            })
+        };
+        let fresh = self.opened_at.elapsed() < Duration::from_millis(1800);
+        let menus = egui::Popup::is_any_open(&ctx);
+        let show_top = self.show_ui || fresh || menus || near(true);
+        let show_bottom = self.show_ui || fresh || near(false);
+        let fill = ui.visuals().panel_fill.gamma_multiply(0.96);
+        let frame = egui::Frame::NONE
+            .fill(fill)
+            .inner_margin(egui::Margin::symmetric(10, 6));
+        if show_top {
+            egui::Area::new(egui::Id::unique("reader-top"))
+                .fixed_pos(screen.left_top())
+                .order(egui::Order::Foreground)
+                .show(&ctx, |ui| {
+                    frame.show(ui, |ui| {
+                        ui.set_width(screen.width() - 20.0);
+                        if text_mode {
+                            self.text_top_bar(ui)
+                        } else {
+                            self.top_bar(ui)
+                        }
+                    });
+                });
+        }
+        if show_bottom {
+            egui::Area::new(egui::Id::unique("reader-bottom"))
+                .anchor(egui::Align2::LEFT_BOTTOM, egui::Vec2::ZERO)
+                .order(egui::Order::Foreground)
+                .show(&ctx, |ui| {
+                    frame.show(ui, |ui| {
+                        ui.set_width(screen.width() - 20.0);
+                        if text_mode {
+                            self.text_bottom_bar(ui)
+                        } else {
+                            self.bottom_bar(ui)
+                        }
+                    });
+                });
+        }
+        if fresh && !self.show_ui {
+            ctx.request_repaint_after(Duration::from_millis(1900));
+        }
+    }
+
+    fn library(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let dark = ctx.theme() == egui::Theme::Dark;
+        if let Some(err) = self.error.clone() {
+            let l = library_view::look(dark);
+            egui::Panel::bottom("lib-error")
+                .frame(egui::Frame::NONE.fill(l.panel).inner_margin(10))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.colored_label(l.accent, &err);
+                        if ui.small_button("✕").clicked() {
+                            self.error = None;
+                        }
+                    });
+                });
+        }
+        let action = egui::CentralPanel::default()
+            .frame(egui::Frame::NONE)
+            .show(ui, |ui| self.lib.ui(ui, &self.store, &mut self.bg, dark))
+            .inner;
+        let Some(action) = action else { return };
+        match action {
+            library_view::Action::Open(p) => self.open(&p),
+            library_view::Action::OpenFile => self.act(&ctx, Action::OpenFile),
+            library_view::Action::AddRoot => {
+                if let Some(p) = rfd::FileDialog::new().pick_folder()
+                    && !self.store.roots.contains(&p)
+                {
+                    self.store.roots.push(p);
+                    self.bg.rescan(&ctx, self.store.roots.clone());
+                    self.dirty = true;
+                }
+            }
+            library_view::Action::RemoveRoot(r) => {
+                self.store.roots.retain(|x| x != &r);
+                // Books under that folder leave the shelf; their reading state is kept.
+                self.store.entries.retain(|e| !e.path.starts_with(&r));
+                self.dirty = true;
+            }
+            library_view::Action::Rescan => self.bg.rescan(&ctx, self.store.roots.clone()),
+            library_view::Action::Theme(th) => {
+                self.store.ui_theme = th;
+                self.dirty = true;
+            }
+            library_view::Action::Language(l) => {
+                i18n::set_language(l.as_deref());
+                self.store.language = l;
+                self.dirty = true;
+            }
+        }
+    }
+
+    fn handle_library_input(&mut self, ctx: &egui::Context) {
+        let mut actions = Vec::new();
+        ctx.input(|i| {
+            for ev in &i.events {
+                if let egui::Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } = ev
+                {
+                    match key {
+                        Key::F11 => actions.push(Action::Fullscreen),
+                        Key::Escape => actions.push(Action::ExitFullscreen),
+                        Key::O if modifiers.command => actions.push(Action::OpenFile),
+                        _ => {}
+                    }
+                }
+            }
+            for f in &i.raw.dropped_files {
+                actions.push(Action::Open(f.path().to_path_buf()));
+            }
+        });
+        for a in actions {
+            self.act(ctx, a);
+        }
+    }
+
+    /// The library and menus use the bookshelf look; "System" follows Windows' setting.
+    fn apply_theme(&mut self, ctx: &egui::Context) {
+        if self.applied_theme == Some(self.store.ui_theme) {
+            return;
+        }
+        ctx.set_visuals_of(egui::Theme::Dark, library_view::visuals(true));
+        ctx.set_visuals_of(egui::Theme::Light, library_view::visuals(false));
+        ctx.set_theme(match self.store.ui_theme {
+            UiTheme::System => egui::ThemePreference::System,
+            UiTheme::Night => egui::ThemePreference::Dark,
+            UiTheme::Day => egui::ThemePreference::Light,
+        });
+        self.applied_theme = Some(self.store.ui_theme);
+    }
+}
+
 enum Action {
     First,
     Last,
@@ -869,13 +1102,18 @@ enum Action {
     OpenFile,
     OpenFolder,
     Open(PathBuf),
+    Library,
 }
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.pump_events();
-        self.handle_input(&ctx);
+        if self.view == View::Library {
+            self.handle_library_input(&ctx);
+        } else {
+            self.handle_input(&ctx);
+        }
         self.schedule();
 
         let title = if let Some(b) = &self.book {
@@ -899,25 +1137,16 @@ impl eframe::App for App {
             self.last_title = title;
         }
 
-        let text_mode = self.text.is_some();
-        if self.show_ui {
-            if text_mode {
-                egui::Panel::top("top").show(ui, |ui| self.text_top_bar(ui));
-                egui::Panel::bottom("bottom").show(ui, |ui| self.text_bottom_bar(ui));
-            } else {
-                egui::Panel::top("top").show(ui, |ui| self.top_bar(ui));
-                egui::Panel::bottom("bottom").show(ui, |ui| self.bottom_bar(ui));
-            }
+        self.apply_theme(&ctx);
+        if self.bg.pump(&ctx, &mut self.store) {
+            self.dirty = true;
         }
-        egui::CentralPanel::default()
-            .frame(egui::Frame::NONE)
-            .show(ui, |ui| {
-                if text_mode {
-                    self.draw_text(ui)
-                } else {
-                    self.draw_pages(ui)
-                }
-            });
+
+        if self.view == View::Library {
+            self.library(ui);
+        } else {
+            self.reader(ui);
+        }
 
         if self.dirty && self.last_save.elapsed() > Duration::from_secs(3) {
             self.save_book();

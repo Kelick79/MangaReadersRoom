@@ -44,6 +44,20 @@ jobs:
         with:
           name: MangaReadersRoom-windows-x64-portable
           path: dist/
+      - name: Build setup.exe (Inno Setup)
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress | Out-Null
+          $iscc = Get-ChildItem "C:\Program Files*\Inno Setup*\ISCC.exe" | Select-Object -First 1
+          $ver = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          Remove-Item dist -Recurse -Force
+          & $iscc.FullName "/DAppVersion=$ver" packaging\installer\MangaReadersRoom.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+          Get-ChildItem dist
+      - uses: actions/upload-artifact@v6
+        with:
+          name: MangaReadersRoom-windows-x64-setup
+          path: dist/*-setup-x64.exe
       - name: Build MSIX for the Microsoft Store
         shell: pwsh
         env:

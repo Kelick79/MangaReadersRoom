@@ -94,6 +94,11 @@ impl TextBook {
         self.doc.to_offset(self.pos.0, self.pos.1)
     }
 
+    /// The last page is on screen (known only after the book has been drawn).
+    pub fn at_end(&self) -> bool {
+        self.next.is_none() && !self.cache.is_empty()
+    }
+
     pub fn progress(&self) -> f32 {
         self.offset() as f32 / self.doc.total_len().max(1) as f32
     }
