@@ -1,0 +1,94 @@
+# Changelog
+
+All notable changes to MangaReadersRoom, newest first.
+By **Kelick - Directed by Human**.
+
+Each release section below is also the text of its GitHub Release page.
+Versions follow `MAJOR.MINOR.PATCH`; while the app is `0.x`, a minor
+version adds features and a patch version polishes them.
+
+## [Unreleased]
+
+Planned next: PDF support (0.3), reading history and bookmarks (0.4),
+automatic two-page pairing suggestions (0.5).
+
+## [0.2.1] - 2026-12-05
+
+A tidier, calmer screen. No new reading features, no changes to your data.
+
+### Changed
+- **Reading bars** now float as rounded panels with three clear zones:
+  back + title on the left, page layout in the middle, menus on the right.
+  They stay hidden until you move the mouse to the top or bottom edge
+  (Tab pins them), so the page is never covered while you read.
+- Bars and menus pick light or dark from what is behind the page:
+  light over paper, dark over a dark backdrop.
+- **Settings window** has a fixed size, a list of sections on the left,
+  labels on the left and controls on the right. Rarely used options sit
+  under "More".
+- **View menu** shows which level a change applies to (all books, this
+  series, or this book only), with fit modes as one four-way control and
+  on/off switches.
+- Red is now used only for things that are switched on. Dim text in the
+  Day theme is easier to read (contrast 4.7:1, up from 3.2:1).
+- **Novel bar**: colour swatches, Serif / Sans, A− / A+.
+- Open file / Open folder moved from the reading bar to the right-click
+  menu. Ctrl+O still works. The language picker moved to
+  Settings → General.
+
+## [0.2.0] - 2026-12-05
+
+Your viewing taste, remembered, and reading positions that are never lost.
+
+### Added
+- **Settings that follow the series.** Change two-page view, reading
+  direction, cover alone or fit on volume 1 and volume 2 opens the same way.
+  Settings inherit from your defaults, then the series, then the book.
+  "This book only" and "Reset this book" handle the exceptions.
+- **New books open as Japanese manga by default**: two-page spread,
+  right-to-left, cover shown alone. Change the default in Settings.
+- **Four fit modes** (page, width, height, original size), zoom with
+  drag-to-pan, and Space / Shift+Space that scroll a tall page before
+  turning it.
+- **Next volume**: on the last page you get one notice; press "next" again
+  and the next volume opens. `[` and `]` jump between volumes.
+- **Backdrop colour**, gap between the two pages, and optional gutter
+  shadow, page-turn animation and page number.
+- **Settings window** (Ctrl+,): viewing defaults, controls (click zones,
+  mouse wheel, next volume), saving and history, novel, general.
+- Right-click on a page for the view menu, `?` for the shortcut list,
+  mouse back / forward buttons turn pages, the cursor hides in full screen.
+
+### Fixed
+- Reading position is saved about a second after every page turn, written
+  in the background, and written once more on exit. Closing the app or a
+  crash no longer loses your place.
+
+## [0.1.0] - 2026-12-05
+
+First preview.
+
+### Added
+- Opens image folders, ZIP / CBZ archives and single images (JPEG, PNG,
+  WebP, GIF, BMP) by drag and drop, Ctrl+O or the command line.
+- Japanese manga reading: right-to-left, two-page spreads, cover alone,
+  wide pages shown alone automatically, manual pair fixing.
+- GPU high-quality scaling (linear-light Lanczos with sharpening),
+  brightness, contrast and gamma.
+- **Text novels (.txt)**: automatic encoding detection (UTF-8, UTF-16,
+  CP949, Shift-JIS), two-page book layout, four themes, serif / sans or
+  your own font file, chapter detection with a table of contents.
+- **Library home**: covers on a bookshelf, continue reading, series
+  grouped with volume counts, filters and search. Follows Windows
+  light / dark, or pick Night (indigo) or Day (paper and wood).
+- Interface in 10 languages, following your Windows language.
+- **Clean install**: per-user installer without admin rights, nothing
+  extra to install (no VC++ runtime, WebView2 or .NET). Registers under
+  "Open with" only and never takes over your default apps. Uninstall
+  removes everything and asks before deleting your library data.
+  A portable zip is also available.
+
+[Unreleased]: https://github.com/Kelick79/MangaReadersRoom/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/Kelick79/MangaReadersRoom/releases/tag/v0.2.1
+[0.2.0]: https://github.com/Kelick79/MangaReadersRoom/releases/tag/v0.2.0
+[0.1.0]: https://github.com/Kelick79/MangaReadersRoom/releases/tag/v0.1.0

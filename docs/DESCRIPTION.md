@@ -1,0 +1,81 @@
+# App description
+
+The one source for how MangaReadersRoom describes itself: README, GitHub
+Release pages and, later, the Microsoft Store listing. Update it whenever a
+release adds or changes something a reader would notice.
+
+- **Name:** MangaReadersRoom
+- **Publisher / author:** Kelick - Directed by Human
+- **Category (Store):** Books & reference
+- **Last updated for:** v0.2.1
+
+## Tagline (max 80 characters)
+
+A quiet, fast reading room for manga, comics and novels.
+
+## Short description (max 270 characters)
+
+A light, fast reader for manga, comics and text novels. Japanese
+right-to-left two-page spreads done right, settings that follow each series,
+and a reading position that is saved on every page. Nothing extra to
+install, nothing left behind.
+
+## Long description
+
+MangaReadersRoom is a reading room, not a file viewer. Open a folder of
+images, a ZIP or CBZ archive, or a text novel, and it remembers where you
+stopped and how you like to read.
+
+**Made for Japanese manga.** Books open right-to-left as two-page spreads
+with the cover alone, the way they were printed. Wide pages are shown on
+their own, and if a scan puts the pairs out of step, one key fixes it.
+
+**Your taste follows the series.** Change the layout, direction or fit on
+volume 1 and volume 2 opens the same way. Set a book apart when it needs
+to be different.
+
+**Never lose your place.** Your position is saved about a second after
+every page turn. On the last page, one more press opens the next volume.
+
+**Sharp at any size.** Pages are scaled on the GPU with a high-quality
+filter, with brightness, contrast and gamma when a scan needs help.
+
+**Novels too.** Text files open as a two-page book with automatic encoding
+detection (including Korean and Japanese legacy encodings), chapters, a
+table of contents and four reading themes.
+
+**A cozy library.** Your books sit on a shelf with their covers, with a
+"continue reading" row and series grouped by volume. Follows Windows light
+and dark mode.
+
+**Light and clean.** A download of about 7 MB. No extra runtimes to install. It never
+takes over your default apps, and all its data lives in one folder.
+
+Interface languages: English, Korean, Japanese, Simplified Chinese,
+Traditional Chinese, Spanish, Brazilian Portuguese, French, German, Russian.
+
+## Feature bullets (Store "product features", max 20)
+
+- Japanese manga mode: right-to-left, two-page spreads, cover alone
+- Automatic single page for wide spreads, one-key pair fixing
+- Settings remembered per series, with per-book exceptions
+- Reading position saved on every page turn
+- Next volume opens from the last page
+- Fit to page, width, height or original size, with zoom and pan
+- GPU high-quality scaling, brightness, contrast and gamma
+- Image folders, ZIP and CBZ (JPEG, PNG, WebP, GIF, BMP)
+- Text novels with encoding detection, chapters and table of contents
+- Bookshelf library with covers, series and continue reading
+- Follows Windows light and dark mode
+- 10 interface languages
+- No extra runtimes, never steals default apps, clean uninstall
+
+## Keywords (Store, max 7)
+
+manga, comic reader, cbz, ebook, novel, right-to-left, image viewer
+
+## What not to claim yet
+
+PDF, RAR/CBR/7z, bookmarks and reading history are planned, not shipped.
+Translations other than English and Korean have not been reviewed by
+native speakers.

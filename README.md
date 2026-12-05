@@ -1,74 +1,117 @@
 # MangaReadersRoom
 
-가볍고 빠른 만화·책 뷰어. 꿀뷰·SumatraPDF 대체를 목표로 합니다.
+**A quiet, fast reading room for manga, comics and novels.**
 
-만든 사람: **Kelick - Directed by Human**
+By **Kelick - Directed by Human**
 
-**지금 되는 것 (v0.2)**
-- 이미지 폴더, ZIP/CBZ 열기 (끌어다 놓기, Ctrl+O, 명령줄 인자)
-- 백그라운드 디코딩과 앞뒤 페이지 미리 읽기
-- 일본 만화 우→좌, 양면 보기, 표지 단독, 와이드 페이지 자동 단독, 짝 어긋남 수동 보정
-- GPU 고화질 스케일링 (선형광 Lanczos + 언샤프), 밝기·대비·감마
-- 읽은 곳 자동 저장: 쪽을 넘기면 1초쯤 뒤 저장 (디스크 쓰기는 백그라운드)
-- 보기 설정 상속: 기본값 → 시리즈 → 이 책. 1권에서 바꾼 양면·우→좌·표지·맞춤은 2권에도 그대로. "이 책만 따로", "이 책 설정 초기화"
-- 맞춤 4가지(쪽·너비·높이·원본), 확대·축소와 끌어서 이동, 배경색, 두 쪽 사이 간격, 가운데 그림자, 쪽 넘김 애니메이션·쪽 번호(선택)
-- 마지막 쪽에서 한 번 알려주고, 한 번 더 넘기면 다음 권 열기
-- 설정 창(Ctrl+,): 보기 취향, 조작(클릭 영역·휠·다음 권), 자동 저장·기록(이어 읽기/처음부터, 시작 화면, 기록 지우기), 소설, 일반
-- 쪽에서 오른쪽 클릭하면 보기 메뉴, ?로 단축키 안내. 전체 화면에서는 마우스 커서가 잠시 뒤 숨음
-- 서재 홈: 서재 폴더를 백그라운드로 훑어 표지 책장, 이어 읽기, 시리즈(권수) 묶음, 읽는 중/다 읽음/만화/소설 필터, 검색. 테마는 Windows 밝게/어둡게를 따라가고 밤(남색)/낮(종이+나무 선반)을 직접 고를 수도 있음
-- 읽는 동안 도구막대는 숨어 있다가 창 위·아래 가장자리에 마우스를 대면 나타남 (Tab으로 고정)
-- 텍스트 소설(.txt): 인코딩 자동 감지(UTF-8/UTF-16/CP949/Shift-JIS), 책처럼 양쪽 2쪽, 테마 4종, 명조/고딕/글꼴 파일, 크기·줄간격·여백·한 줄 글자 수, 장 자동 감지와 목차(T), 장은 새 쪽에서 시작, 읽던 위치 저장
+MangaReadersRoom is a light Windows reader for image folders, ZIP / CBZ
+archives and text novels. Japanese right-to-left two-page spreads are done
+right, your viewing settings follow each series, and your reading position
+is saved on every page. Nothing extra to install, nothing left behind.
 
-**설치:** 관리자 권한 없는 설치 프로그램(setup.exe). "연결 프로그램"에만 등록하고 기본 앱을 뺏지 않음, 폴더 우클릭 메뉴(선택). 제거하면 프로그램·레지스트리가 모두 지워지고, 서재 기록까지 지울지 물어봄. 설치 없이 쓰는 portable zip도 있음.
+- [Download the latest release](https://github.com/Kelick79/MangaReadersRoom/releases/latest)
+  (installer `setup.exe` or portable zip)
+- [What's new](CHANGELOG.md)
 
-**설치할 때 따로 깔 것:** 없습니다. VC++ 재배포 패키지, WebView2, .NET 모두 필요 없습니다. 자세한 내용은 [설계 문서](docs/DESIGN.md#2-설치할-때-함께-깔아야-하는-것).
+## Features (v0.2.1)
 
-## 단축키
+- **Japanese manga mode**: right-to-left, two-page spreads, cover alone.
+  Wide pages are shown alone automatically; one key fixes pairs that are
+  out of step.
+- **Settings follow the series**: defaults → series → this book. Change
+  something on volume 1 and volume 2 opens the same way. "This book only"
+  and "Reset this book" for exceptions.
+- **Reliable saving**: position saved about a second after each page turn,
+  written in the background, and again on exit.
+- **Next volume**: one notice on the last page, press "next" again to open
+  the next volume.
+- **Fit and zoom**: page, width, height or original size; zoom with
+  drag-to-pan; Space scrolls a tall page before turning it.
+- **Picture quality**: GPU linear-light Lanczos scaling with sharpening,
+  brightness, contrast and gamma.
+- **Viewing options**: backdrop colour, gap between pages, and optional
+  gutter shadow, page-turn animation and page number.
+- **Text novels (.txt)**: encoding detection (UTF-8, UTF-16, CP949,
+  Shift-JIS), two-page book layout, four themes, serif / sans or your own
+  font, size, line spacing, margins, chapters and table of contents.
+- **Library home**: cover bookshelf, continue reading, series with volume
+  counts, filters (reading, finished, comics, novels) and search. Follows
+  Windows light / dark, or pick Night (indigo) or Day (paper and wood).
+- **Calm screen**: reading bars stay hidden until you move the mouse to the
+  top or bottom edge (Tab pins them). Right-click a page for the view menu.
 
-| 키 | 동작 |
+Planned: PDF (0.3), reading history and bookmarks (0.4), automatic pairing
+suggestions (0.5).
+
+## Install
+
+- **Installer (`setup.exe`)**: per-user, no admin rights. Installing a new
+  version over an old one keeps your library and reading positions.
+  Registers under "Open with" only and never takes over your default apps.
+  Optional folder right-click menu. Uninstall removes the program and its
+  registry entries, and asks whether to delete your library data too.
+- **Portable zip**: unzip anywhere. Data is kept next to the exe.
+- **Nothing else to install**: no VC++ redistributable, WebView2 or .NET.
+  See the [design notes](docs/DESIGN.md) (Korean).
+
+Windows may show a SmartScreen warning because the builds are not
+code-signed yet. Choose "More info → Run anyway".
+
+## Keyboard and mouse
+
+| Key | Action |
 |---|---|
-| ← / → | 페이지 넘기기 (우→좌 모드에서는 ←가 다음) |
-| Space, PgDn, ↓ / Shift+Space, PgUp, ↑ | 다음 / 이전 (화면보다 긴 쪽은 먼저 스크롤) |
-| 휠 | 다음 / 이전 (설정에서 "항상 넘기기" 가능), Ctrl+휠은 확대 |
-| 마우스 뒤로 / 앞으로 버튼 | 이전 / 다음 |
-| 화면 왼쪽·오른쪽 클릭 | 읽는 방향에 맞춰 넘기기 (설정: 절반 / 가장자리만 / 끄기) |
-| 오른쪽 클릭 | 보기 메뉴 |
-| Home / End | 처음 / 끝 |
-| [ / ] | 이전 권 / 다음 권 |
-| D | 양면 ↔ 한 면 |
-| R | 우→좌 ↔ 좌→우 |
-| C (S) | 짝 바꾸기: 첫 장에서는 표지 단독, 그 뒤에서는 지금 쪽부터 짝 다시 맞추기 |
-| 1 2 3 4 | 쪽 / 너비 / 높이 / 원본 맞춤 |
-| + − 0 | 확대 / 축소 / 원래대로 (확대한 쪽은 끌어서 이동) |
-| Q | 고화질 ↔ 바이리니어 |
-| F, F11, Alt+Enter | 전체화면 |
-| Tab | 도구막대 고정 / 자동 숨김 |
-| Esc | 메뉴·창 닫기, 전체화면 해제, 아니면 서재로 |
-| Ctrl+, | 설정 |
-| ? | 단축키 안내 |
-| T | (텍스트) 목차 |
-| 화면 왼쪽 1/3 / 나머지 클릭 | (텍스트) 이전 / 다음 쪽 |
+| ← / → | Turn page (in right-to-left mode ← is next) |
+| Space, PgDn, ↓ / Shift+Space, PgUp, ↑ | Next / previous (a tall page scrolls first) |
+| Wheel | Next / previous ("always turn" in Settings); Ctrl+wheel zooms |
+| Mouse back / forward buttons | Previous / next |
+| Click left or right side of the page | Turn in reading direction (Settings: half / edges only / off) |
+| Right-click | View menu |
+| Home / End | First / last page |
+| [ / ] | Previous / next volume |
+| D | Two pages ↔ one page |
+| R | Right-to-left ↔ left-to-right |
+| C (S) | Swap pairs: on the first page, cover alone; later, re-pair from the current page |
+| 1 2 3 4 | Fit page / width / height / original |
+| + − 0 | Zoom in / out / reset (drag to pan when zoomed) |
+| Q | High quality ↔ bilinear |
+| F, F11, Alt+Enter | Full screen |
+| Tab | Pin / auto-hide the reading bars |
+| Esc | Close menu or window, leave full screen, otherwise back to the library |
+| Ctrl+, | Settings |
+| ? | Shortcut list |
+| T | (Novel) Table of contents |
+| Click left third / rest of the page | (Novel) Previous / next page |
 
-## 빌드
+## Languages
+
+English (default), Korean, Japanese, Simplified Chinese, Traditional
+Chinese, Spanish, Brazilian Portuguese, French, German, Russian. Follows
+your Windows language; change it in Settings → General. Translations live
+in `locales/*.txt`.
+
+## Where your data lives
+
+- If `portable.txt` sits next to the exe: `<exe folder>\data`
+- Otherwise: `%APPDATA%\MangaReadersRoom`
+
+Delete that one folder and no trace is left.
+
+## Build
 
 ```sh
-cargo run --release -- <폴더|파일.zip|이미지>
+cargo run --release -- <folder|file.zip|image>
 cargo test --lib
 ```
 
-Windows용 포터블 exe는 GitHub Actions의 `windows` 작업이 만들어 아티팩트로 올립니다.
+GitHub Actions builds the Windows exe, installer, portable zip and MSIX.
+Publishing a GitHub Release attaches the installer and portable zip to it.
+Microsoft Store packaging is described in [docs/STORE.md](docs/STORE.md).
 
-## Microsoft Store
+## For maintainers: release text
 
-MSIX 패키지와 Store 등록 절차는 [docs/STORE.md](docs/STORE.md)에 있습니다.
-
-## 언어
-
-영어(기본), 한국어, 日本語, 简体中文, 繁體中文, Español, Português (Brasil), Français, Deutsch, Русский. OS 언어를 따라가고, 메뉴 막대 끝의 🌐에서 바꿀 수 있습니다. 번역은 `locales/*.txt`에서 고칩니다.
-
-## 데이터 위치
-
-- exe 옆에 `portable.txt`가 있으면 `<exe 폴더>\data`
-- 없으면 `%APPDATA%\MangaReadersRoom`
-
-이 폴더 하나만 지우면 흔적이 남지 않습니다.
+- [CHANGELOG.md](CHANGELOG.md): one section per version, written in
+  English. That section is pasted as the GitHub Release body.
+- [docs/DESCRIPTION.md](docs/DESCRIPTION.md): tagline, short and long
+  description and feature bullets for README, releases and the Store.
+  Update both with every release.
