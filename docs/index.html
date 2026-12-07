@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Manga Readers Room</title>
+<meta name="claude:search" content="Product page for Manga Readers Room, a light Windows reader for manga, comics, PDFs and text novels. It explains the features with real screenshots: right-to-left two-page spreads, per-series settings, auto-save, a bookshelf library, novel mode and a clean install. Dark graphite page with a coral band, like a manga volume's jacket and obi.">
+<meta name="description" content="A quiet, fast reading room for manga, comics and novels on Windows. Right-to-left two-page spreads, settings that follow each series, a reading position saved on every page, and nothing extra to install.">
+<link rel="icon" href="images/icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@500;700;900&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday product page, calm and confident, for people who have never seen the app
+   IDEA a manga volume's jacket and obi band: graphite jacket, coral obi carrying the blurb
+   PICTURE real app screenshots in window frames; the RTL spread annotated with reading order
+   COLOUR graphite #151518 jacket, warm ink #ece8e1, coral obi #d95f5f, paper band #f3ede2 for day and novels
+   TYPE Zen Kaku Gothic New (Japanese book gothic) for titles + Inter for text
+   LAYOUT title across the top, library window full width beneath, obi strip; then feature bands alternating picture side; stack below 760px */
+:root{color-scheme:dark;--bg:#151518;--bg2:#1c1c20;--ink:#ece8e1;--dim:#a9a49b;--line:#2c2c31;--coral:#d95f5f;--coral2:#b44448;--paper:#f3ede2;--pink:#24211d;--pdim:#6b6358}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:64px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16.5px/1.6 Inter,system-ui,"Segoe UI",sans-serif;overflow-x:clip}
+img{max-width:100%;display:block;height:auto}
+a{color:inherit}
+h1,h2,h3{font-family:"Zen Kaku Gothic New",Inter,sans-serif;line-height:1.08;letter-spacing:-.015em;text-wrap:balance;margin:0}
+h1{font-size:clamp(40px,6.4vw,76px);font-weight:900}
+h2{font-size:clamp(30px,3.8vw,46px);font-weight:900}
+h3{font-size:19px;font-weight:700;margin-bottom:4px}
+p{margin:0 0 14px;max-width:62ch}
+.wrap{max-width:1240px;margin:0 auto;padding:0 max(4vw,16px)}
+.band{padding:clamp(48px,6vw,96px) 0}
+nav{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+nav .wrap{display:flex;align-items:center;gap:18px;height:56px}
+nav .brand{display:flex;align-items:center;gap:10px;font-weight:600;text-decoration:none;white-space:nowrap}
+nav .brand img{width:28px;height:28px;border-radius:7px}
+nav .links{display:flex;gap:18px;margin-left:auto;overflow-x:auto;scrollbar-width:none}
+nav .links a{color:var(--dim);text-decoration:none;font-size:14.5px;white-space:nowrap}
+nav .links a:hover{color:var(--ink)}
+.btn{display:inline-flex;align-items:center;gap:8px;min-height:46px;padding:0 22px;border-radius:10px;background:var(--coral);color:#fff;font-weight:600;text-decoration:none;white-space:nowrap}
+.btn:hover{background:#e46d6d}
+.btn:focus-visible,a:focus-visible{outline:3px solid #fff;outline-offset:3px}
+.btn.ghost{background:transparent;border:1px solid #4a4a52;color:var(--ink)}
+.btn.ghost:hover{border-color:var(--ink)}
+.hero{padding-top:clamp(40px,6vw,80px)}
+.hero-top{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:32px;align-items:end;margin-bottom:36px}
+.hero .lead{font-size:clamp(18px,1.8vw,21px);color:var(--ink);margin:18px 0 0}
+.hero .side p{color:var(--dim);font-size:15px}
+.cta{display:flex;flex-wrap:wrap;gap:12px;margin-top:6px}
+.by{font-size:14px;color:var(--dim);margin-top:14px}
+.win{border-radius:12px;overflow:hidden;border:1px solid #34343a;background:#0e0e10;box-shadow:0 30px 60px -30px #000}
+.win .bar{display:flex;align-items:center;gap:7px;height:30px;padding:0 12px;background:#202024;color:var(--dim);font-size:12.5px}
+.win .bar i{width:10px;height:10px;border-radius:50%;background:#3a3a40}
+.win .bar span{margin-left:8px}
+.obi{background:var(--coral);color:#fff;margin-top:-1px}
+.obi .wrap{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0}
+.obi div{padding:22px 18px;border-left:1px solid #ffffff40}
+.obi div:first-child{border-left:0;padding-left:0}
+.obi b{display:block;font-family:"Zen Kaku Gothic New",sans-serif;font-size:20px;font-weight:900;line-height:1.2}
+.obi small{font-size:14px;opacity:.92}
+.feat{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);gap:clamp(28px,4vw,64px);align-items:center}
+.feat.flip{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr)}
+.feat.flip .copy{order:2}
+.copy h2{margin-bottom:18px}
+.copy p{color:var(--dim)}
+.copy p strong{color:var(--ink);font-weight:600}
+ul.ticks{list-style:none;padding:0;margin:18px 0 0;display:grid;gap:10px}
+ul.ticks li{padding-left:26px;position:relative;color:var(--ink)}
+ul.ticks li::before{content:"";position:absolute;left:2px;top:.55em;width:12px;height:7px;border-left:2.5px solid var(--coral);border-bottom:2.5px solid var(--coral);transform:rotate(-45deg)}
+.cap{font-size:14px;color:var(--dim);margin-top:10px}
+.spread{position:relative}
+.tag{position:absolute;background:var(--coral);color:#fff;font-weight:600;font-size:14px;padding:5px 11px;border-radius:999px;white-space:nowrap;box-shadow:0 6px 16px -6px #000}
+.arrow{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:#151518e6;color:#fff;border:2px solid var(--coral);border-radius:999px;padding:8px 18px;font-weight:600;font-size:15px;white-space:nowrap}
+.trio{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:16px}
+.formats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-top:36px}
+.fmt{background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:18px}
+.fmt b{display:block;font-family:"Zen Kaku Gothic New",sans-serif;font-size:22px;font-weight:900;color:var(--coral);margin-bottom:6px}
+.fmt p{font-size:14.5px;color:var(--dim);margin:0}
+.pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.7fr);gap:16px;align-items:start}
+.chain{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:18px 0 6px}
+.chain span{background:var(--bg2);border:1px solid var(--line);border-radius:8px;padding:6px 12px;font-weight:600;font-size:14.5px;white-space:nowrap}
+.chain em{color:var(--coral);font-style:normal;font-weight:700}
+.paper{background:var(--paper);color:var(--pink)}
+.paper .copy p,.paper .cap{color:var(--pdim)}
+.paper .copy p strong{color:var(--pink)}
+.paper ul.ticks li{color:var(--pink)}
+.paper .win{border-color:#d8cfbf;box-shadow:0 30px 60px -34px #6b5a40}
+.paper .win .bar{background:#e6dccb;color:#6b6358}
+.paper .win .bar i{background:#cdbfa8}
+.facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:14px;overflow:hidden;margin-top:36px}
+.facts div{background:var(--bg);padding:22px}
+.facts b{display:block;font-size:17px;margin-bottom:4px}
+.facts p{font-size:14.5px;color:var(--dim);margin:0}
+.langs{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0}
+.langs span{border:1px solid #3a3a40;border-radius:999px;padding:5px 12px;font-size:14.5px;white-space:nowrap}
+.soon{background:var(--bg2);border:1px solid var(--line);border-radius:14px;padding:24px 26px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:24px}
+.soon h3{font-size:22px}
+.soon ul{margin:0;padding-left:20px;color:var(--dim)}
+.soon li{margin-bottom:6px}
+footer{border-top:1px solid var(--line);padding:36px 0 48px;color:var(--dim);font-size:14.5px}
+footer .wrap{display:flex;flex-wrap:wrap;gap:16px 32px;justify-content:space-between}
+footer a{color:var(--ink)}
+.end{text-align:left;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:24px;align-items:center}
+@media(max-width:900px){.formats{grid-template-columns:repeat(2,minmax(0,1fr))}.facts{grid-template-columns:repeat(2,minmax(0,1fr))}.obi .wrap{grid-template-columns:repeat(2,minmax(0,1fr))}.obi div:nth-child(3){border-left:0;padding-left:0}}
+@media(max-width:760px){.hero-top,.feat,.feat.flip,.pair,.soon,.end{grid-template-columns:minmax(0,1fr)}.feat.flip .copy{order:0}nav .links{display:none}nav .btn{margin-left:auto}.tag,.arrow{font-size:12.5px}}
+@media(max-width:480px){.formats,.facts,.obi .wrap,.trio{grid-template-columns:minmax(0,1fr)}.obi div{border-left:0;padding-left:0;border-top:1px solid #ffffff40}.obi div:first-child{border-top:0}}
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="wrap">
+    <a class="brand" href="#top"><img src="images/icon.png" alt="">Manga Readers Room</a>
+    <div class="links">
+      <a href="#manga">Manga spreads</a>
+      <a href="#formats">Formats</a>
+      <a href="#quality">Picture &amp; settings</a>
+      <a href="#saving">Auto-save</a>
+      <a href="#library">Library</a>
+      <a href="#novels">Novels</a>
+      <a href="#install">Install</a>
+    </div>
+    <a class="btn" href="https://github.com/Kelick79/MangaReadersRoom/releases/latest">Download</a>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  <div class="wrap">
+    <div class="hero-top">
+      <div>
+        <h1>A quiet, fast reading room for manga, comics and novels.</h1>
+        <p class="lead">Open a folder of images, a ZIP, a PDF or a text novel. Manga Readers Room shows Japanese manga as right-to-left two-page spreads, keeps your viewing taste for each series, and remembers your page every time you turn it.</p>
+      </div>
+      <div class="side">
+        <p>For Windows 10 and 11 (64-bit). An installer or a portable zip, about 11 MB, with nothing else to install.</p>
+        <div class="cta">
+          <a class="btn" href="https://github.com/Kelick79/MangaReadersRoom/releases/latest">Download for Windows</a>
+          <a class="btn ghost" href="https://github.com/Kelick79/MangaReadersRoom">Source on GitHub</a>
+        </div>
+        <p class="by">By Kelick - Directed by Human</p>
+      </div>
+    </div>
+    <div class="win">
+      <div class="bar"><i></i><i></i><i></i><span>Manga Readers Room</span></div>
+      <img src="images/library-night.webp" width="1440" height="900" alt="The library: a Continue reading row with progress bars, and a bookshelf of covers grouped into series, with shelves and library folders in the sidebar.">
+    </div>
+  </div>
+</header>
+
+<div class="obi">
+  <div class="wrap">
+    <div><b>Images, ZIP, PDF, TXT</b><small>One reader for scans, comics and novels</small></div>
+    <div><b>Right-to-left spreads</b><small>Cover alone, pages paired as printed</small></div>
+    <div><b>Saved on every page</b><small>About a second after each turn</small></div>
+    <div><b>Nothing extra to install</b><small>No .NET, no WebView2, no VC++</small></div>
+  </div>
+</div>
+
+<section class="band" id="manga">
+  <div class="wrap feat flip">
+    <div class="copy">
+      <h2>Reads the way manga was printed</h2>
+      <p>New books open as <strong>two-page spreads, right to left, with the cover on its own</strong>, exactly like a paperback volume. The first page on the right, the next on the left, and the arrow keys follow the reading direction.</p>
+      <ul class="ticks">
+        <li>Wide double-page art is shown on its own automatically</li>
+        <li>Scan out of step? Press C once to re-pair from this page</li>
+        <li>R flips the direction, D switches one page or two</li>
+        <li>On the last page, one more press opens the next volume</li>
+      </ul>
+    </div>
+    <div>
+      <div class="win spread">
+        <img src="images/reader-spread-rtl.webp" width="1440" height="900" alt="A two-page spread in right-to-left order: page 2 on the right, page 3 on the left, with a soft gutter shadow in the middle.">
+        <span class="tag" style="right:14%;bottom:12%">1st: page 2</span>
+        <span class="tag" style="left:14%;bottom:12%">2nd: page 3</span>
+        <span class="arrow">&larr; reading direction</span>
+      </div>
+      <div class="trio">
+        <figure style="margin:0"><div class="win"><img src="images/reader-cover.webp" width="1440" height="900" alt="The cover of volume 1 shown alone in the middle of the screen."></div><figcaption class="cap">The cover stands alone, so pairs line up like the printed book.</figcaption></figure>
+        <figure style="margin:0"><div class="win"><img src="images/reader-wide-page.webp" width="1440" height="900" alt="A wide double-page panorama shown on its own, filling the screen."></div><figcaption class="cap">A wide spread is detected and shown on its own.</figcaption></figure>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="formats" style="background:var(--bg2)">
+  <div class="wrap">
+    <div class="feat">
+      <div class="copy">
+        <h2>Open almost anything you read</h2>
+        <p>Drop a folder or a file on the window, use "Open with" from Explorer, or right-click a folder. The screen stays calm: the reading bars hide until you move the mouse to the top or bottom edge, and Tab pins them.</p>
+        <p>Scanned manga PDFs are shown <strong>from the pictures stored in the file, exactly as they are</strong>, so pages appear instantly and never look re-rendered.</p>
+      </div>
+      <div class="win"><img src="images/reader-bars.webp" width="1440" height="900" alt="The reader with its top bar showing the title, page count, Single or Two pages, reading direction, Swap pairs and the View menu, and a page slider at the bottom." loading="lazy"></div>
+    </div>
+    <div class="formats">
+      <div class="fmt"><b>Image folders</b><p>JPEG, PNG, WebP, GIF and BMP, sorted the natural way (2 before 10).</p></div>
+      <div class="fmt"><b>ZIP / CBZ</b><p>Read straight from the archive. A ZIP holding one folder per volume becomes a series.</p></div>
+      <div class="fmt"><b>PDF</b><p>Scanned pages at their original quality. Text, vector and other pages are drawn by pdfium, the engine in Chrome.</p></div>
+      <div class="fmt"><b>TXT novels</b><p>UTF-8, UTF-16, Korean CP949 and Japanese Shift-JIS are detected for you.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="quality">
+  <div class="wrap feat flip">
+    <div class="copy">
+      <h2>Sharp pages, set once per series</h2>
+      <p>Pages are scaled on the GPU with <strong>Lanczos filtering in linear light plus light sharpening</strong>, so screentone stays clean and text stays crisp when a big scan is shrunk to fit. When a page is shrunk a lot, fine grey lines are deepened a little so they don't fade away. Brightness, contrast and gamma help tired scans.</p>
+      <p>Change the layout, direction or fit while reading volume 1, and volume 2 opens the same way.</p>
+      <div class="chain"><span>Defaults</span><em>&rarr;</em><span>This series</span><em>&rarr;</em><span>This book only</span></div>
+      <p class="cap">Each level overrides the one before it. "Reset this book" brings a book back in line.</p>
+    </div>
+    <div class="pair">
+      <figure style="margin:0"><div class="win"><img src="images/view-menu-crop.webp" width="320" height="560" alt="The right-click View menu: fit page, width, height or original; first page is a cover; swap pairs; high quality; brightness and contrast; this book only; reset this book." loading="lazy"></div><figcaption class="cap">Right-click any page for the View menu.</figcaption></figure>
+      <figure style="margin:0"><div class="win"><img src="images/settings-viewing.webp" width="640" height="520" alt="Settings, Viewing tab: new books open with two pages, right-to-left, first page is a cover, fit page, background, and high quality using Lanczos in linear light with an unsharp mask." loading="lazy"></div><figcaption class="cap">Settings: the defaults for new books.</figcaption></figure>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="saving" style="background:var(--bg2)">
+  <div class="wrap feat">
+    <div class="copy">
+      <h2>Never lose your place</h2>
+      <p>Your position is <strong>saved about a second after every page turn</strong>, written in the background so turning never stutters, and saved again when you close the book. The library file is replaced in one step, so a crash can't leave it half written.</p>
+      <ul class="ticks">
+        <li>Reopen a book where you left off, or from the start if you prefer</li>
+        <li>Start in the library or straight back in your last book</li>
+        <li>Bookmark any page with B and find it on the Bookmarks shelf</li>
+      </ul>
+    </div>
+    <div class="win"><img src="images/settings-saving.webp" width="640" height="370" alt="Settings, Saving and history tab: your place is saved about a second after every page turn and when you close a book; when opening a book, where I left off or start from the beginning; on start, library or last book." loading="lazy"></div>
+  </div>
+</section>
+
+<section class="band paper" id="library">
+  <div class="wrap">
+    <div class="feat">
+      <div class="copy">
+        <h2>A library that feels like your own shelf</h2>
+        <p>Point it at your folders and your books sit on a shelf with their covers. Volumes are <strong>grouped into series by folder and file name</strong>, even files called only "003", with a Continue reading row on top. It follows Windows light and dark mode, or pick Night (graphite) or Day (paper and wood).</p>
+      </div>
+      <div class="win"><img src="images/library-day.webp" width="1440" height="900" alt="The library in the Day theme: warm paper colours with a wooden shelf line under each row of covers." loading="lazy"></div>
+    </div>
+    <div class="feat flip" style="margin-top:clamp(36px,5vw,64px)">
+      <div class="copy">
+        <h3>Keep it tidy without touching your files</h3>
+        <ul class="ticks">
+          <li>Shelves for Reading, Unread, Finished and Hidden, plus a folder tree</li>
+          <li>A Read next list you can drag into order</li>
+          <li>Star ratings for books and series, bookmarks, search and sorting</li>
+          <li>Select many books with Ctrl or Shift, merge or split series</li>
+          <li>Hide a book and it leaves the shelf. <strong>Your files are never deleted or moved</strong></li>
+          <li>Smooth with thousands of books</li>
+        </ul>
+      </div>
+      <div class="win"><img src="images/library-book-menu.webp" width="1440" height="900" alt="Right-clicking a series on the shelf opens a menu: open series, add to Read next, rating, series rating, mark as read or unread, add to a series, take out of the series, show in Explorer, hide from library." loading="lazy"></div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="novels">
+  <div class="wrap feat flip">
+    <div class="copy">
+      <h2>Novels, set like a printed book</h2>
+      <p>Text files open as a two-page book in <strong>RIDIBatang, a serif drawn for long reading on screens</strong>, bundled with the app. Lines are justified the way books are, by widening the spaces between words instead of stretching letters.</p>
+      <ul class="ticks">
+        <li>Four paper themes: paper, sepia, dark and black</li>
+        <li>Size, line spacing and margins, or your own font</li>
+        <li>Chapters and a table of contents (T)</li>
+        <li>One page or two, switched from the reading bar</li>
+      </ul>
+    </div>
+    <div class="win"><img src="images/novel.webp" width="1440" height="900" alt="A text novel shown as a two-page book on warm paper, set in a serif with justified lines and a chapter heading." loading="lazy"></div>
+  </div>
+</section>
+
+<section class="band" id="install" style="background:var(--bg2)">
+  <div class="wrap">
+    <h2>Light to install, clean to remove</h2>
+    <p style="color:var(--dim);margin-top:16px">A native Windows app, not a web page in a box. It brings everything it needs and leaves nothing behind.</p>
+    <div class="facts">
+      <div><b>About 11 MB</b><p>The whole download, PDF engine and reading font included.</p></div>
+      <div><b>No extra runtimes</b><p>No VC++ redistributable, no WebView2, no .NET.</p></div>
+      <div><b>No admin rights</b><p>The installer is per-user. Updating keeps your library and positions.</p></div>
+      <div><b>Never takes over</b><p>It adds itself to "Open with" only, never as your default app.</p></div>
+      <div><b>One data folder</b><p>Everything lives in %APPDATA%\MangaReadersRoom, or next to the exe in portable mode.</p></div>
+      <div><b>Clean uninstall</b><p>Removes the program and its registry entries, and asks before deleting your library data.</p></div>
+    </div>
+    <p class="cap" style="margin-top:16px">The builds are not code-signed yet, so Windows SmartScreen may warn you. Choose "More info", then "Run anyway".</p>
+  </div>
+</section>
+
+<section class="band" id="languages">
+  <div class="wrap feat">
+    <div class="copy">
+      <h2>Speaks ten languages</h2>
+      <p>The interface follows your Windows language, and you can switch at any time from the globe button.</p>
+      <div class="langs"><span>English</span><span>한국어</span><span>日本語</span><span>简体中文</span><span>繁體中文</span><span>Español</span><span>Português (Brasil)</span><span>Français</span><span>Deutsch</span><span>Русский</span></div>
+      <p class="cap">Translations other than English and Korean have not yet been reviewed by native speakers.</p>
+    </div>
+    <div class="win"><img src="images/library-japanese.webp" width="1440" height="900" alt="The same library with the interface in Japanese." loading="lazy"></div>
+  </div>
+</section>
+
+<section class="band" style="padding-top:0">
+  <div class="wrap">
+    <div class="soon">
+      <h3>Not there yet</h3>
+      <ul>
+        <li>RAR, CBR, 7z and EPUB files are planned, not supported today.</li>
+        <li>A reading history view and book information (authors, genres) are planned.</li>
+        <li>PDF text is shown as pages; it does not reflow like a TXT novel.</li>
+      </ul>
+    </div>
+    <div class="end" style="margin-top:48px">
+      <h2>Ready for your next volume?</h2>
+      <a class="btn" href="https://github.com/Kelick79/MangaReadersRoom/releases/latest">Download for Windows</a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <div>Manga Readers Room &middot; Kelick - Directed by Human</div>
+    <div><a href="https://github.com/Kelick79/MangaReadersRoom">GitHub</a> &middot; <a href="https://github.com/Kelick79/MangaReadersRoom/blob/main/CHANGELOG.md">What's new</a></div>
+    <div style="flex-basis:100%">Every cover, page and story in these screenshots is original demo art made for this page.</div>
+  </div>
+</footer>
+
+</body>
+</html>

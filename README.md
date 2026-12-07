@@ -12,6 +12,8 @@ is saved on every page. Nothing extra to install, nothing left behind.
 - [Download the latest release](https://github.com/Kelick79/MangaReadersRoom/releases/latest)
   (installer `setup.exe` or portable zip)
 - [What's new](CHANGELOG.md)
+- [Feature tour with screenshots](docs/index.html): open it in a browser, or
+  serve the `docs/` folder with GitHub Pages
 
 ## Features (v0.3.1)
 
