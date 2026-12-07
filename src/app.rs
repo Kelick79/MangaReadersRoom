@@ -2026,6 +2026,7 @@ fn help_window(ctx: &egui::Context, open: &mut bool) {
         ("Ctrl+wheel  + − 0", "help.zoom"),
         ("drag", "help.drag"),
         ("Q", "img.hq"),
+        ("B", "bm.add"),
         ("F / F11", "help.fullscreen"),
         ("Tab", "help.tab"),
         ("Esc", "help.esc"),

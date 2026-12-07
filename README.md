@@ -13,7 +13,7 @@ is saved on every page. Nothing extra to install, nothing left behind.
   (installer `setup.exe` or portable zip)
 - [What's new](CHANGELOG.md)
 
-## Features (v0.2.6)
+## Features (v0.3.0)
 
 - **Japanese manga mode**: right-to-left, two-page spreads, cover alone.
   Wide pages are shown alone automatically; one key fixes pairs that are
@@ -40,13 +40,23 @@ is saved on every page. Nothing extra to install, nothing left behind.
 - **Text novels (.txt)**: encoding detection (UTF-8, UTF-16, CP949,
   Shift-JIS), two-page book layout, four themes, serif / sans or your own
   font, size, line spacing, margins, chapters and table of contents.
-- **Library home**: cover bookshelf, continue reading, series with volume
-  counts, filters (reading, finished, comics, novels) and search. Follows
+- **Library home**: cover bookshelf, continue reading, series grouped by
+  folder and file name, shelves (reading, unread, finished, hidden, read
+  next, bookmarks, recently added, new volumes, needs tidying), a folder
+  tree, Images / Text filter, sorting by rating, and search. Follows
   Windows light / dark, or pick Night (graphite) or Day (paper and wood).
+- **Organise**: select several books (Ctrl / Shift+click, Ctrl+A), hide,
+  move to the Recycle Bin, mark read or unread, merge or split series, rate
+  books and series, drag to order Read next and the volumes of a series,
+  drop a folder or book on the window to add it.
+- **Bookmarks**: B while reading; the Bookmarks shelf opens the book at that
+  page.
+- **Archives of volumes**: a ZIP holding one folder per volume becomes a
+  series of volumes.
 - **Calm screen**: reading bars stay hidden until you move the mouse to the
   top or bottom edge (Tab pins them). Right-click a page for the view menu.
 
-Planned: reading history and bookmarks, automatic pairing suggestions.
+Planned: book information from public sources, automatic pairing suggestions.
 
 ## Install
 
@@ -80,12 +90,15 @@ code-signed yet. Choose "More info → Run anyway".
 | 1 2 3 4 | Fit page / width / height / original |
 | + − 0 | Zoom in / out / reset (drag to pan when zoomed) |
 | Q | High quality ↔ bilinear |
+| B | Add / remove a bookmark on this page |
 | F, F11, Alt+Enter | Full screen |
 | Tab | Pin / auto-hide the reading bars |
 | Esc | Close menu or window, leave full screen, otherwise back to the library |
 | Ctrl+, | Settings |
 | ? | Shortcut list |
 | T | (Novel) Table of contents |
+| Ctrl+click, Shift+click, Ctrl+A | (Library) Select books |
+| Delete / Q / Esc | (Library) Hide / Read next / clear the selection |
 | Click left third / rest of the page | (Novel) Previous / next page |
 
 ## Languages

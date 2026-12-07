@@ -8,7 +8,7 @@ release adds or changes something a reader would notice.
   internal id: exe, data folder, repository, Store identity)
 - **Publisher / author:** Kelick - Directed by Human
 - **Category (Store):** Books & reference
-- **Last updated for:** v0.2.7
+- **Last updated for:** v0.3.0
 
 ## Tagline (max 80 characters)
 
@@ -46,9 +46,11 @@ detection (including Korean and Japanese legacy encodings), chapters, a
 table of contents and four reading themes, set in RIDIBatang, a serif drawn
 for long reading on screens, with book-style justification.
 
-**A cozy library.** Your books sit on a shelf with their covers, with a
-"continue reading" row and series grouped by volume. Follows Windows light
-and dark mode.
+**A cozy library that stays tidy.** Your books sit on a shelf with their
+covers, grouped into series by folder and file name, with a "continue
+reading" row. Keep a read-next list, rate books and series, bookmark pages,
+and hide what you don't want to see. Smooth with thousands of books. Follows
+Windows light and dark mode.
 
 **PDF scans without the blur.** Scanned manga PDFs show the pictures stored
 in the file exactly as they are, with no re-rendering, so pages are sharp
@@ -73,6 +75,8 @@ Traditional Chinese, Spanish, Brazilian Portuguese, French, German, Russian.
 - Scanned PDF pages shown at their original quality, without re-rendering
 - Text novels with encoding detection, chapters and table of contents
 - Bookshelf library with covers, series and continue reading
+- Read-next list, star ratings, bookmarks and hidden books
+- Series recognised from folders, even for files named only "003"
 - Follows Windows light and dark mode
 - 10 interface languages
 - No extra runtimes, never steals default apps, clean uninstall
@@ -83,7 +87,8 @@ manga, comic reader, cbz, pdf, novel, right-to-left, image viewer
 
 ## What not to claim yet
 
-RAR/CBR/7z, EPUB, bookmarks and reading history are planned, not shipped.
+RAR/CBR/7z, EPUB, a reading history view and book information (authors,
+genres) are planned, not shipped.
 PDF text is shown as rendered pages; it does not reflow like a TXT novel.
 Translations other than English and Korean have not been reviewed by
 native speakers.

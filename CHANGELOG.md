@@ -9,8 +9,68 @@ version adds features and a patch version polishes them.
 
 ## [Unreleased]
 
-Planned next: library cleanup (0.3), reading history and bookmarks,
-automatic two-page pairing suggestions.
+Planned next: book information (titles, authors, genres) from public
+sources with optional AI help, automatic two-page pairing suggestions.
+
+## [0.3.0] - 2026-12-07
+
+Library cleanup: organise thousands of books, hide what you don't want,
+keep a read-next list, rate, and bookmark.
+
+### Added
+- **New sidebar.** All books, Reading, Unread, Finished and Hidden, then a
+  foldable "My lists" (Read next, Bookmarks, Recently added, New volumes) and
+  your library folders as a tree. The sidebar scrolls on its own, folded
+  sections are remembered, and long names end in "…" with the full name on
+  hover.
+- **Select several books.** Ctrl+click, Shift+click and Ctrl+A, with a bar of
+  actions for the selection. Esc clears it.
+- **Right-click menu on every book or series**: open, Read next, rating, mark
+  as read or unread, remove from Continue reading, add to or take out of a
+  series, show in Explorer, hide, and move to the Recycle Bin.
+- **Hide books.** Hidden books leave every shelf and do not come back on the
+  next scan; the Hidden shelf lists them so you can show them again. Delete
+  hides the selection, and the notice at the bottom has Undo.
+- **Move to Recycle Bin**, after a confirmation that lists the files. There is
+  no permanent delete.
+- **Read next.** Mark books with the ribbon on the cover, Q, or the menu.
+  Drag to change the order (several at once too). The front of the list
+  appears after the books you are reading, and a book leaves the list when
+  you open it.
+- **Ratings**, 1 to 5 stars, for books and series. A series shows the average
+  of its rated volumes in grey until you give it its own rating. Sort by
+  rating.
+- **Bookmarks.** Press B or the bookmark button while reading; the Bookmarks
+  shelf lists them and opens the book at that page (text books show the
+  position and the first words).
+- **Fix the volume order** by dragging covers inside a series. "Next volume"
+  follows your order.
+- **Needs tidying** shelf (shown only when there is something): books left
+  out of a series, the same volume twice, and missing volumes.
+- **Drop to add.** Drop a folder on the window to add it as a library folder;
+  drop a book to open it and add its folder. Downloads, Desktop, Documents,
+  drive roots and folders that hold mostly other files are not added without
+  asking.
+- **Exclude a folder** inside a library folder (right-click it in the tree).
+- **Archives of volumes.** A ZIP with one folder per volume inside (01, 02 …
+  15完) becomes a series of volumes, each with its own progress, rating and
+  two-page pairing, instead of one 3,000-page book. Only the list of names is
+  read; nothing is unpacked.
+
+### Changed
+- **Series are recognised from folders as well as file names.** Books named
+  only "003권" take their folder's name, sub-folders such as "1~6권+일러스트"
+  join their series, and side stories in a series folder join it. On a real
+  library of about 2,500 books, books grouped with their series went from 66%
+  to 89%.
+- **Images / Text** filter chips replace "Comics / Novels", which only ever
+  meant the file format.
+- **Faster with thousands of books.** The shelf is worked out only when the
+  library changes, not on every frame; rescans merge in one pass off the
+  screen thread; covers kept in video memory are capped at about 600.
+
+### Fixed
+- Rescanning no longer brings back books that were removed from the shelf.
 
 ## [0.2.7] - 2026-12-07
 
