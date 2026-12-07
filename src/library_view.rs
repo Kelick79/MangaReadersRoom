@@ -5,6 +5,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex};
 
@@ -13,12 +14,12 @@ use eframe::egui::{
     TextureHandle, pos2, vec2,
 };
 
+use crate::{icons, ui_kit};
 use manga_readers_room::i18n::{self, t, tf};
 use manga_readers_room::library::{self, Entry, Kind};
 use manga_readers_room::settings::{self, LibraryUi, Store, UiTheme};
 use manga_readers_room::shelf::{self, Format, Index, Item, Note, Page, Query, Shelf, Sort};
 use manga_readers_room::source;
-use crate::{icons, ui_kit};
 
 // ---------------------------------------------------------------------------------------
 // Look
@@ -142,6 +143,18 @@ struct ScanResult {
 struct ThumbQueue {
     queue: Mutex<VecDeque<PathBuf>>,
     cv: Condvar,
+    /// Covers being made right now (popped from the queue, not yet sent).
+    busy: AtomicUsize,
+}
+
+/// PDFs waiting for the text-layer check, with counts for the progress line.
+struct PdfQueue {
+    queue: Mutex<VecDeque<PathBuf>>,
+    cv: Condvar,
+    done: AtomicUsize,
+    total: AtomicUsize,
+    /// Set when the app closes, so a long check stops at once.
+    cancel: AtomicBool,
 }
 
 pub struct Background {
@@ -151,7 +164,16 @@ pub struct Background {
     scan_tx: Sender<ScanResult>,
     scan_rx: Receiver<ScanResult>,
     pub scanning: bool,
+    pdfq: Arc<PdfQueue>,
+    pdf_rx: Receiver<(PathBuf, Kind)>,
     frame: u64,
+}
+
+impl Drop for Background {
+    fn drop(&mut self) {
+        self.pdfq.cancel.store(true, Ordering::Relaxed);
+        self.pdfq.cv.notify_all();
+    }
 }
 
 impl Background {
@@ -159,6 +181,7 @@ impl Background {
         let q = Arc::new(ThumbQueue {
             queue: Mutex::new(VecDeque::new()),
             cv: Condvar::new(),
+            busy: AtomicUsize::new(0),
         });
         let (ttx, trx) = channel();
         let dir = settings::data_dir().join("thumbs");
@@ -173,6 +196,7 @@ impl Background {
                             loop {
                                 // newest request first: those covers are on screen now
                                 if let Some(p) = g.pop_back() {
+                                    q.busy.fetch_add(1, Ordering::SeqCst);
                                     break p;
                                 }
                                 g = q.cv.wait(g).unwrap();
@@ -180,12 +204,53 @@ impl Background {
                         };
                         let img = load_thumb(&dir, &path);
                         let _ = tx.send((path, img));
+                        q.busy.fetch_sub(1, Ordering::SeqCst);
                         ctx.request_repaint();
                     }
                 })
                 .expect("spawn thumbnail worker");
         }
         let (stx, srx) = channel();
+        // One worker reads PDFs to tell picture books from text books. It used to run
+        // inside the folder scan, which held back every new book until the last PDF was
+        // read; now books appear at once and this catches up, with a progress line.
+        let pdfq = Arc::new(PdfQueue {
+            queue: Mutex::new(VecDeque::new()),
+            cv: Condvar::new(),
+            done: AtomicUsize::new(0),
+            total: AtomicUsize::new(0),
+            cancel: AtomicBool::new(false),
+        });
+        let (ptx, prx) = channel();
+        {
+            let (q, ctx) = (pdfq.clone(), ctx.clone());
+            std::thread::Builder::new()
+                .name("pdf-check".into())
+                .spawn(move || {
+                    loop {
+                        let path = {
+                            let mut g = q.queue.lock().unwrap();
+                            loop {
+                                if q.cancel.load(Ordering::Relaxed) {
+                                    return;
+                                }
+                                if let Some(p) = g.pop_front() {
+                                    break p;
+                                }
+                                g = q.cv.wait(g).unwrap();
+                            }
+                        };
+                        let kind = library::pdf_kind(&path);
+                        q.done.fetch_add(1, Ordering::SeqCst);
+                        if ptx.send((path, kind)).is_err() {
+                            return;
+                        }
+                        // a repaint per PDF is plenty: each takes milliseconds or more
+                        ctx.request_repaint();
+                    }
+                })
+                .expect("spawn pdf check worker");
+        }
         Self {
             thumbs: HashMap::new(),
             q,
@@ -194,7 +259,42 @@ impl Background {
             scan_rx: srx,
             scanning: false,
             frame: 0,
+            pdfq,
+            pdf_rx: prx,
         }
+    }
+
+    /// Queue PDFs for the background text-layer check.
+    pub fn check_pdfs(&self, paths: Vec<PathBuf>) {
+        if paths.is_empty() {
+            return;
+        }
+        let mut g = self.pdfq.queue.lock().unwrap();
+        // a fresh batch restarts the counter once the previous one is finished
+        if g.is_empty()
+            && self.pdfq.done.load(Ordering::SeqCst) >= self.pdfq.total.load(Ordering::SeqCst)
+        {
+            self.pdfq.done.store(0, Ordering::SeqCst);
+            self.pdfq.total.store(0, Ordering::SeqCst);
+        }
+        let n = paths.len();
+        g.extend(paths);
+        self.pdfq.total.fetch_add(n, Ordering::SeqCst);
+        self.pdfq.cv.notify_one();
+    }
+
+    /// PDFs checked so far and in all, while a check is running.
+    pub fn pdf_progress(&self) -> Option<(usize, usize)> {
+        let (d, t) = (
+            self.pdfq.done.load(Ordering::SeqCst),
+            self.pdfq.total.load(Ordering::SeqCst),
+        );
+        (d < t).then_some((d, t))
+    }
+
+    /// Covers still to be made.
+    pub fn covers_pending(&self) -> usize {
+        self.q.queue.lock().unwrap().len() + self.q.busy.load(Ordering::SeqCst)
     }
 
     /// Scan the library folders on a background thread. Checking which known books are
@@ -262,6 +362,31 @@ impl Background {
         while let Ok(r) = self.scan_rx.try_recv() {
             self.scanning = false;
             changed |= merge_scan(store, r);
+            let unchecked: Vec<PathBuf> = store
+                .entries
+                .iter()
+                .filter(|e| {
+                    source::has_ext(&e.path.to_string_lossy(), source::PDF_EXTS)
+                        && !store.pdf_checked.contains(&e.path)
+                })
+                .map(|e| e.path.clone())
+                .filter(|p| !self.pdfq.queue.lock().unwrap().contains(p))
+                .collect();
+            self.check_pdfs(unchecked);
+        }
+        let mut kinds = false;
+        while let Ok((path, kind)) = self.pdf_rx.try_recv() {
+            if let Some(e) = store.entries.iter_mut().find(|e| e.path == path)
+                && e.kind != kind
+            {
+                e.kind = kind;
+                kinds = true;
+            }
+            store.pdf_checked.insert(path);
+            changed = true;
+        }
+        if kinds {
+            store.regroup();
         }
         changed
     }
@@ -396,7 +521,11 @@ fn gradient_rect(painter: &egui::Painter, rect: Rect, top: Color32, bottom: Colo
 /// A cloth-bound cover for a book without a picture: series title in foil, a small
 /// ornament, the volume number, and the format at the foot, inside a double gilt rule.
 fn paint_placeholder(p: &egui::Painter, rect: Rect, e: &Entry, is_pdf: bool) {
-    let key = if e.group.is_empty() { &e.title } else { &e.group };
+    let key = if e.group.is_empty() {
+        &e.title
+    } else {
+        &e.group
+    };
     let base = cloth(key);
     gradient_rect(p, rect, shade(base, 1.12), shade(base, 0.82));
     let w = rect.width();
@@ -425,7 +554,10 @@ fn paint_placeholder(p: &egui::Painter, rect: Rect, e: &Entry, is_pdf: bool) {
         Stroke::new(1.5, Color32::from_black_alpha(55)),
     );
     p.line_segment(
-        [pos2(hinge + 1.5, rect.top()), pos2(hinge + 1.5, rect.bottom())],
+        [
+            pos2(hinge + 1.5, rect.top()),
+            pos2(hinge + 1.5, rect.bottom()),
+        ],
         Stroke::new(1.0, Color32::from_white_alpha(14)),
     );
     // double gilt rule on the board (right of the hinge)
@@ -434,8 +566,18 @@ fn paint_placeholder(p: &egui::Painter, rect: Rect, e: &Entry, is_pdf: bool) {
     let outer = board.shrink(pad);
     let inner = outer.shrink(3.0);
     let foil = |a: f32| FOIL.gamma_multiply(a);
-    p.rect_stroke(outer, CornerRadius::ZERO, Stroke::new(1.0, foil(0.55)), egui::StrokeKind::Middle);
-    p.rect_stroke(inner, CornerRadius::ZERO, Stroke::new(0.8, foil(0.3)), egui::StrokeKind::Middle);
+    p.rect_stroke(
+        outer,
+        CornerRadius::ZERO,
+        Stroke::new(1.0, foil(0.55)),
+        egui::StrokeKind::Middle,
+    );
+    p.rect_stroke(
+        inner,
+        CornerRadius::ZERO,
+        Stroke::new(0.8, foil(0.3)),
+        egui::StrokeKind::Middle,
+    );
 
     // title: the series name (the volume has its own line), centred, up to four lines
     let title = if e.series.trim().is_empty() || e.volume.is_none() {
@@ -445,26 +587,39 @@ fn paint_placeholder(p: &egui::Painter, rect: Rect, e: &Entry, is_pdf: bool) {
     };
     let size = (w * 0.12).clamp(11.0, 19.0);
     let font = FontId::new(size, egui::FontFamily::Name(crate::text_view::COVER.into()));
-    let mut job = egui::text::LayoutJob::simple(title.to_string(), font, foil(0.95), inner.width() - 10.0);
+    let mut job =
+        egui::text::LayoutJob::simple(title.to_string(), font, foil(0.95), inner.width() - 10.0);
     job.halign = egui::Align::Center;
     job.wrap.max_rows = 4;
     job.wrap.break_anywhere = false;
     let galley = p.layout_job(job);
     let top = inner.top() + inner.height() * 0.16;
     let cx = inner.center().x;
-    p.galley(pos2(cx, top + 1.0), galley.clone(), Color32::from_black_alpha(70));
+    p.galley(
+        pos2(cx, top + 1.0),
+        galley.clone(),
+        Color32::from_black_alpha(70),
+    );
     p.galley(pos2(cx, top), galley.clone(), foil(0.95));
     // ornament: a small lozenge between two short rules
     let oy = top + galley.size().y + size * 0.9;
     let r = (w * 0.018).max(2.0);
     p.add(egui::Shape::convex_polygon(
-        vec![pos2(cx, oy - r), pos2(cx + r, oy), pos2(cx, oy + r), pos2(cx - r, oy)],
+        vec![
+            pos2(cx, oy - r),
+            pos2(cx + r, oy),
+            pos2(cx, oy + r),
+            pos2(cx - r, oy),
+        ],
         foil(0.7),
         Stroke::NONE,
     ));
     for s in [-1.0, 1.0] {
         p.line_segment(
-            [pos2(cx + s * (r + 3.0), oy), pos2(cx + s * (r + 3.0 + w * 0.12), oy)],
+            [
+                pos2(cx + s * (r + 3.0), oy),
+                pos2(cx + s * (r + 3.0 + w * 0.12), oy),
+            ],
             Stroke::new(0.8, foil(0.55)),
         );
     }
@@ -475,7 +630,10 @@ fn paint_placeholder(p: &egui::Painter, rect: Rect, e: &Entry, is_pdf: bool) {
             pos2(cx, vy),
             Align2::CENTER_CENTER,
             v.to_string(),
-            FontId::new((w * 0.2).clamp(14.0, 30.0), egui::FontFamily::Name(crate::text_view::COVER.into())),
+            FontId::new(
+                (w * 0.2).clamp(14.0, 30.0),
+                egui::FontFamily::Name(crate::text_view::COVER.into()),
+            ),
             foil(0.85),
         );
     }
@@ -763,14 +921,25 @@ impl LibraryView {
                             .inner_margin(egui::Margin::symmetric(16, 10)),
                     )
                     .show(ui, |ui| {
-                        if bg.scanning {
+                        // Background work, so the library never looks stuck while it
+                        // finds books, reads new PDFs or makes covers.
+                        let covers = bg.covers_pending();
+                        let status = if bg.scanning {
+                            Some(t("lib.scanning").to_string())
+                        } else if let Some((done, total)) = bg.pdf_progress() {
+                            Some(tf(
+                                "lib.checking_pdfs",
+                                &[&done.to_string(), &total.to_string()],
+                            ))
+                        } else if covers > 0 {
+                            Some(tf("lib.making_covers", &[&covers.to_string()]))
+                        } else {
+                            None
+                        };
+                        if let Some(status) = status {
                             ui.horizontal(|ui| {
                                 ui.spinner();
-                                ui.label(
-                                    egui::RichText::new(t("lib.scanning"))
-                                        .color(l.dim)
-                                        .size(12.0),
-                                );
+                                ui.label(egui::RichText::new(status).color(l.dim).size(12.0));
                             });
                         }
                         ui.label(
@@ -942,7 +1111,11 @@ impl LibraryView {
         );
         ui_kit::paint_icon(
             p,
-            if open { icons::CHEVRON_DOWN } else { icons::CHEVRON_RIGHT },
+            if open {
+                icons::CHEVRON_DOWN
+            } else {
+                icons::CHEVRON_RIGHT
+            },
             Rect::from_center_size(rect.right_center() - vec2(14.0, 0.0), vec2(12.0, 12.0)),
             if resp.hovered() { l.ink } else { l.dim },
         );
@@ -1035,7 +1208,10 @@ impl LibraryView {
             ui_kit::paint_icon(
                 ui.painter(),
                 icons::SEARCH,
-                Rect::from_min_size(pos2(r.rect.left() + 10.0, r.rect.center().y - 7.5), vec2(15.0, 15.0)),
+                Rect::from_min_size(
+                    pos2(r.rect.left() + 10.0, r.rect.center().y - 7.5),
+                    vec2(15.0, 15.0),
+                ),
                 l.dim,
             );
             if r.changed() {
@@ -1097,8 +1273,12 @@ impl LibraryView {
                 out.push(Action::Rescan);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui_kit::vector_button(ui, icons::SETTINGS, &format!("{} (Ctrl+,)", t("set.title")))
-                    .clicked()
+                if ui_kit::vector_button(
+                    ui,
+                    icons::SETTINGS,
+                    &format!("{} (Ctrl+,)", t("set.title")),
+                )
+                .clicked()
                 {
                     out.push(Action::Settings);
                 }
@@ -2281,6 +2461,7 @@ fn continue_card(
 
 /// A sidebar row: name cut with "…" (full name on hover), count on the right.
 /// `twisty`: Some(open) draws a fold triangle (folder tree).
+#[allow(clippy::too_many_arguments)]
 fn nav_item(
     ui: &mut egui::Ui,
     label: &str,
@@ -2312,7 +2493,12 @@ fn nav_item(
             icons::CHEVRON_RIGHT
         };
         let c = if resp.hovered() { l.ink } else { l.dim };
-        ui_kit::paint_icon(p, chevron, Rect::from_center_size(pos2(x + 5.0, cy), vec2(12.0, 12.0)), c);
+        ui_kit::paint_icon(
+            p,
+            chevron,
+            Rect::from_center_size(pos2(x + 5.0, cy), vec2(12.0, 12.0)),
+            c,
+        );
     }
     if twisty.is_some() || indent > 0.0 {
         x += 14.0;
@@ -2326,7 +2512,12 @@ fn nav_item(
         l.dim
     };
     if !icon.is_empty() {
-        ui_kit::paint_icon(p, icon, Rect::from_min_size(pos2(x, cy - 8.0), vec2(16.0, 16.0)), icon_c);
+        ui_kit::paint_icon(
+            p,
+            icon,
+            Rect::from_min_size(pos2(x, cy - 8.0), vec2(16.0, 16.0)),
+            icon_c,
+        );
         x += 26.0;
     }
     let count = n.map(|n| n.to_string()).unwrap_or_default();
@@ -2336,7 +2527,11 @@ fn nav_item(
         8.0 + 7.0 * count.len() as f32
     };
     let w = (rect.right() - 10.0 - count_w - x).max(20.0);
-    let ink = if on || resp.hovered() { l.ink } else { l.ink.gamma_multiply(0.86) };
+    let ink = if on || resp.hovered() {
+        l.ink
+    } else {
+        l.ink.gamma_multiply(0.86)
+    };
     let galley = text_rows(p, label.to_string(), 14.0, ink, w, 1);
     let cut =
         galley.rows.first().is_some_and(|r| r.ends_with_newline) || galley.size().x >= w - 1.0;
@@ -2383,8 +2578,19 @@ fn add_row(ui: &mut egui::Ui, label: &str, l: &Look) -> egui::Response {
     }
     let c = if resp.hovered() { l.ink } else { l.dim };
     let cy = rect.center().y;
-    ui_kit::paint_icon(p, icons::PLUS, Rect::from_min_size(pos2(rect.left() + 10.0, cy - 8.0), vec2(16.0, 16.0)), c);
-    p.text(pos2(rect.left() + 36.0, cy), Align2::LEFT_CENTER, label, FontId::proportional(14.0), c);
+    ui_kit::paint_icon(
+        p,
+        icons::PLUS,
+        Rect::from_min_size(pos2(rect.left() + 10.0, cy - 8.0), vec2(16.0, 16.0)),
+        c,
+    );
+    p.text(
+        pos2(rect.left() + 36.0, cy),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(14.0),
+        c,
+    );
     resp
 }
 

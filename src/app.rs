@@ -230,12 +230,14 @@ impl App {
         match source::open(path) {
             Ok((src, start)) if !src.is_empty() => {
                 let src: Arc<dyn PageSource> = Arc::from(src);
-                let kind = if src.is_text_book() {
-                    Kind::Novel
-                } else {
-                    Kind::Comic
-                };
-                self.store.remember(src.id(), kind);
+                // Whether a new PDF is really a text book is checked in the background,
+                // so opening never waits on it.
+                self.store.remember(src.id(), Kind::Comic);
+                if source::has_ext(&src.id().to_string_lossy(), source::PDF_EXTS)
+                    && !self.store.pdf_checked.contains(src.id())
+                {
+                    self.bg.check_pdfs(vec![src.id().to_path_buf()]);
+                }
                 let key = Store::key(src.id());
                 let saved_page = self.store.books.get(&key).map(|b| b.page);
                 let (mut opts, fit, pref) = self.store.resolve_view(src.id());
@@ -1684,7 +1686,11 @@ impl App {
         let ppp = ui.ctx().pixels_per_point();
         let Some(book) = &mut self.book else { return };
         let n = book.src.len();
-        let resp = ui.interact(full, ui.scope_id().with("scroll"), egui::Sense::click_and_drag());
+        let resp = ui.interact(
+            full,
+            ui.scope_id().with("scroll"),
+            egui::Sense::click_and_drag(),
+        );
         // a readable column: the window width, at most about a phone-and-a-half wide
         let column = (full.width().min(900.0) * book.zoom).min(full.width() * 4.0);
         let height = |p: usize| {
@@ -1743,7 +1749,10 @@ impl App {
                     None => "…".to_string(),
                 };
                 painter.text(
-                    egui::pos2(full.center().x, (y + hh / 2.0).clamp(full.top() + 40.0, full.bottom() - 40.0)),
+                    egui::pos2(
+                        full.center().x,
+                        (y + hh / 2.0).clamp(full.top() + 40.0, full.bottom() - 40.0),
+                    ),
                     egui::Align2::CENTER_CENTER,
                     msg,
                     egui::FontId::proportional(14.0),
@@ -1756,8 +1765,12 @@ impl App {
         drop(renderer);
         if self.store.view.page_number {
             let label = format!("{} / {n}", book.page + 1);
-            let galley = painter.layout_no_wrap(label, egui::FontId::proportional(13.0), Color32::WHITE);
-            let pos = egui::pos2(full.center().x - galley.size().x / 2.0, full.bottom() - galley.size().y - 14.0);
+            let galley =
+                painter.layout_no_wrap(label, egui::FontId::proportional(13.0), Color32::WHITE);
+            let pos = egui::pos2(
+                full.center().x - galley.size().x / 2.0,
+                full.bottom() - galley.size().y - 14.0,
+            );
             painter.rect_filled(
                 Rect::from_min_size(pos, galley.size()).expand2(Vec2::new(9.0, 4.0)),
                 10.0,

@@ -368,8 +368,10 @@ fn bundled_serif() -> Option<PathBuf> {
 fn add_cover_family(defs: &mut FontDefinitions) {
     let mut family = Vec::new();
     if let Some(bytes) = bundled_serif().and_then(|p| std::fs::read(p).ok()) {
-        defs.font_data
-            .insert("mrr-cover:ridi".into(), Arc::new(FontData::from_owned(bytes)));
+        defs.font_data.insert(
+            "mrr-cover:ridi".into(),
+            Arc::new(FontData::from_owned(bytes)),
+        );
         family.push("mrr-cover:ridi".to_string());
     }
     family.extend(defs.families[&FontFamily::Proportional].iter().cloned());
