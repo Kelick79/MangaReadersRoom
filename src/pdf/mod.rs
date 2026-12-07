@@ -175,6 +175,19 @@ impl PdfSource {
         Ok(pnm(&rgb, w, h, 3))
     }
 
+    /// Page `i` as a picture about `height` pixels tall, for a cover: embedded pictures
+    /// are decoded as they are, pages pdfium has to draw are drawn at that size.
+    pub fn cover(&self, i: usize, height: u32) -> Option<image::DynamicImage> {
+        if self.facts(i).plan == Plan::Render {
+            let (w, h) = self.pages[i].size_pt;
+            let h_px = height.max(16);
+            let w_px = ((w / h.max(1.0)) * h_px as f64).round().max(1.0) as u32;
+            let (rgb, w, h) = self.pdfium().ok()?.render(i, w_px, h_px).ok()?;
+            return image::RgbImage::from_raw(w, h, rgb).map(image::DynamicImage::ImageRgb8);
+        }
+        image::load_from_memory(&self.read(i).ok()?).ok()
+    }
+
     fn bitmap(&self, i: usize, plan: &Plan) -> Result<Vec<u8>, syntax::Error> {
         let Plan::Bitmap {
             obj,

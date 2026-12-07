@@ -12,6 +12,29 @@ version adds features and a patch version polishes them.
 Planned next: book information (titles, authors, genres) from public
 sources with optional AI help, automatic two-page pairing suggestions.
 
+## [0.3.4] - 2026-12-07
+
+Adding PDFs no longer freezes the window.
+
+### Fixed
+- **Dropping PDFs on the window no longer makes the app look dead.** Deciding
+  whether a dropped folder should join the library used to open and read
+  every PDF in it on the window's own thread. It now looks only at file
+  names, and nothing on that thread reads a PDF any more.
+- **New books show up right away.** The library scan used to read every new
+  PDF before showing any book. Books now appear as soon as they are found,
+  and telling picture PDFs from text PDFs happens afterwards in the
+  background, once per file.
+
+### Added
+- A progress line at the bottom of the library sidebar while background work
+  runs: "Scanning…", "Reading PDFs 12/80" and "Making covers · 5 left".
+
+### Changed
+- PDF covers that pdfium has to draw are drawn at cover size instead of
+  reading size, and all covers are reduced faster: about a third less time
+  per cover.
+
 ## [0.3.3] - 2026-12-07
 
 ### Fixed

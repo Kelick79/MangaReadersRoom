@@ -5,6 +5,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex};
 
@@ -141,6 +142,18 @@ struct ScanResult {
 struct ThumbQueue {
     queue: Mutex<VecDeque<PathBuf>>,
     cv: Condvar,
+    /// Covers being made right now (popped from the queue, not yet sent).
+    busy: AtomicUsize,
+}
+
+/// PDFs waiting for the text-layer check, with counts for the progress line.
+struct PdfQueue {
+    queue: Mutex<VecDeque<PathBuf>>,
+    cv: Condvar,
+    done: AtomicUsize,
+    total: AtomicUsize,
+    /// Set when the app closes, so a long check stops at once.
+    cancel: AtomicBool,
 }
 
 pub struct Background {
@@ -150,7 +163,16 @@ pub struct Background {
     scan_tx: Sender<ScanResult>,
     scan_rx: Receiver<ScanResult>,
     pub scanning: bool,
+    pdfq: Arc<PdfQueue>,
+    pdf_rx: Receiver<(PathBuf, Kind)>,
     frame: u64,
+}
+
+impl Drop for Background {
+    fn drop(&mut self) {
+        self.pdfq.cancel.store(true, Ordering::Relaxed);
+        self.pdfq.cv.notify_all();
+    }
 }
 
 impl Background {
@@ -158,6 +180,7 @@ impl Background {
         let q = Arc::new(ThumbQueue {
             queue: Mutex::new(VecDeque::new()),
             cv: Condvar::new(),
+            busy: AtomicUsize::new(0),
         });
         let (ttx, trx) = channel();
         let dir = settings::data_dir().join("thumbs");
@@ -172,6 +195,7 @@ impl Background {
                             loop {
                                 // newest request first: those covers are on screen now
                                 if let Some(p) = g.pop_back() {
+                                    q.busy.fetch_add(1, Ordering::SeqCst);
                                     break p;
                                 }
                                 g = q.cv.wait(g).unwrap();
@@ -179,12 +203,53 @@ impl Background {
                         };
                         let img = load_thumb(&dir, &path);
                         let _ = tx.send((path, img));
+                        q.busy.fetch_sub(1, Ordering::SeqCst);
                         ctx.request_repaint();
                     }
                 })
                 .expect("spawn thumbnail worker");
         }
         let (stx, srx) = channel();
+        // One worker reads PDFs to tell picture books from text books. It used to run
+        // inside the folder scan, which held back every new book until the last PDF was
+        // read; now books appear at once and this catches up, with a progress line.
+        let pdfq = Arc::new(PdfQueue {
+            queue: Mutex::new(VecDeque::new()),
+            cv: Condvar::new(),
+            done: AtomicUsize::new(0),
+            total: AtomicUsize::new(0),
+            cancel: AtomicBool::new(false),
+        });
+        let (ptx, prx) = channel();
+        {
+            let (q, ctx) = (pdfq.clone(), ctx.clone());
+            std::thread::Builder::new()
+                .name("pdf-check".into())
+                .spawn(move || {
+                    loop {
+                        let path = {
+                            let mut g = q.queue.lock().unwrap();
+                            loop {
+                                if q.cancel.load(Ordering::Relaxed) {
+                                    return;
+                                }
+                                if let Some(p) = g.pop_front() {
+                                    break p;
+                                }
+                                g = q.cv.wait(g).unwrap();
+                            }
+                        };
+                        let kind = library::pdf_kind(&path);
+                        q.done.fetch_add(1, Ordering::SeqCst);
+                        if ptx.send((path, kind)).is_err() {
+                            return;
+                        }
+                        // a repaint per PDF is plenty: each takes milliseconds or more
+                        ctx.request_repaint();
+                    }
+                })
+                .expect("spawn pdf check worker");
+        }
         Self {
             thumbs: HashMap::new(),
             q,
@@ -193,7 +258,42 @@ impl Background {
             scan_rx: srx,
             scanning: false,
             frame: 0,
+            pdfq,
+            pdf_rx: prx,
         }
+    }
+
+    /// Queue PDFs for the background text-layer check.
+    pub fn check_pdfs(&self, paths: Vec<PathBuf>) {
+        if paths.is_empty() {
+            return;
+        }
+        let mut g = self.pdfq.queue.lock().unwrap();
+        // a fresh batch restarts the counter once the previous one is finished
+        if g.is_empty()
+            && self.pdfq.done.load(Ordering::SeqCst) >= self.pdfq.total.load(Ordering::SeqCst)
+        {
+            self.pdfq.done.store(0, Ordering::SeqCst);
+            self.pdfq.total.store(0, Ordering::SeqCst);
+        }
+        let n = paths.len();
+        g.extend(paths);
+        self.pdfq.total.fetch_add(n, Ordering::SeqCst);
+        self.pdfq.cv.notify_one();
+    }
+
+    /// PDFs checked so far and in all, while a check is running.
+    pub fn pdf_progress(&self) -> Option<(usize, usize)> {
+        let (d, t) = (
+            self.pdfq.done.load(Ordering::SeqCst),
+            self.pdfq.total.load(Ordering::SeqCst),
+        );
+        (d < t).then_some((d, t))
+    }
+
+    /// Covers still to be made.
+    pub fn covers_pending(&self) -> usize {
+        self.q.queue.lock().unwrap().len() + self.q.busy.load(Ordering::SeqCst)
     }
 
     /// Scan the library folders on a background thread. Checking which known books are
@@ -261,6 +361,31 @@ impl Background {
         while let Ok(r) = self.scan_rx.try_recv() {
             self.scanning = false;
             changed |= merge_scan(store, r);
+            let unchecked: Vec<PathBuf> = store
+                .entries
+                .iter()
+                .filter(|e| {
+                    source::has_ext(&e.path.to_string_lossy(), source::PDF_EXTS)
+                        && !store.pdf_checked.contains(&e.path)
+                })
+                .map(|e| e.path.clone())
+                .filter(|p| !self.pdfq.queue.lock().unwrap().contains(p))
+                .collect();
+            self.check_pdfs(unchecked);
+        }
+        let mut kinds = false;
+        while let Ok((path, kind)) = self.pdf_rx.try_recv() {
+            if let Some(e) = store.entries.iter_mut().find(|e| e.path == path)
+                && e.kind != kind
+            {
+                e.kind = kind;
+                kinds = true;
+            }
+            store.pdf_checked.insert(path);
+            changed = true;
+        }
+        if kinds {
+            store.regroup();
         }
         changed
     }
@@ -674,14 +799,25 @@ impl LibraryView {
                             .inner_margin(egui::Margin::symmetric(16, 10)),
                     )
                     .show(ui, |ui| {
-                        if bg.scanning {
+                        // Background work, so the library never looks stuck while it
+                        // finds books, reads new PDFs or makes covers.
+                        let covers = bg.covers_pending();
+                        let status = if bg.scanning {
+                            Some(t("lib.scanning").to_string())
+                        } else if let Some((done, total)) = bg.pdf_progress() {
+                            Some(tf(
+                                "lib.checking_pdfs",
+                                &[&done.to_string(), &total.to_string()],
+                            ))
+                        } else if covers > 0 {
+                            Some(tf("lib.making_covers", &[&covers.to_string()]))
+                        } else {
+                            None
+                        };
+                        if let Some(status) = status {
                             ui.horizontal(|ui| {
                                 ui.spinner();
-                                ui.label(
-                                    egui::RichText::new(t("lib.scanning"))
-                                        .color(l.dim)
-                                        .size(12.0),
-                                );
+                                ui.label(egui::RichText::new(status).color(l.dim).size(12.0));
                             });
                         }
                         ui.label(
