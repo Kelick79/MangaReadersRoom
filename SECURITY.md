@@ -4,7 +4,9 @@
 
 Please do not open a public issue for a security problem.
 
-Report it privately through GitHub: open the **Security** tab of this repository and choose **Report a vulnerability**. Include the version (Settings → General shows it), what you did, and what happened.
+Report it privately through GitHub: open the **Security** tab of this repository and choose **Report a vulnerability**. Include the version (shown at the bottom left of the library), what you did, and what happened.
+
+If that button is not there, open an issue titled "Security contact" with no details, and a private channel will be arranged.
 
 You will get a reply as soon as possible. Fixes ship in the next release on the [Releases](https://github.com/Kelick79/MangaReadersRoom/releases) page.
 
