@@ -121,6 +121,7 @@ impl App {
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         let rs = cc.wgpu_render_state.clone().ok_or(t("err.no_gpu"))?;
         PageRenderer::install(&rs);
+        text_view::install_ui_fonts(&cc.egui_ctx);
         let max_dim = rs.device.limits().max_texture_dimension_2d;
         let ctx = cc.egui_ctx.clone();
         let decoder = Decoder::new(max_dim, move || ctx.request_repaint());
