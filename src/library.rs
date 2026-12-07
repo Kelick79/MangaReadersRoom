@@ -385,9 +385,7 @@ pub fn classify(path: &Path) -> Option<Kind> {
     if path.is_dir() {
         return is_image_folder(path).then_some(Kind::Comic);
     }
-    if source::has_ext(name, ARCHIVE_EXTS) {
-        Some(Kind::Comic)
-    } else if source::has_ext(name, source::PDF_EXTS) {
+    if source::has_ext(name, ARCHIVE_EXTS) || source::has_ext(name, source::PDF_EXTS) {
         Some(Kind::Comic)
     } else if source::has_ext(name, &["txt"]) {
         Some(Kind::Novel)
