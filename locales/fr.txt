@@ -291,3 +291,6 @@ set.reset.no = Annuler
 set.reset.view_tip = Pages, sens, couverture, ajustement, fond, qualité et netteté reprennent les valeurs recommandées. Les réglages par série et par livre sont conservés.
 set.reset.controls_tip = Zones de clic, molette et fin de volume reprennent les valeurs par défaut.
 set.reset.novel_tip = Papier, police, taille et mise en page reprennent les valeurs par défaut. Le fichier de police choisi est conservé.
+lib.min_rating_all = Toutes les notes
+lib.min_rating_n = {0} et plus
+lib.min_rating_tip = N’afficher que les livres et séries notés au moins ainsi

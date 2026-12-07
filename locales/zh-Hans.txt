@@ -291,3 +291,6 @@ set.reset.no = 取消
 set.reset.view_tip = 页数、方向、封面、适应、背景、画质和锐化恢复为推荐值。系列和单本的设置保持不变。
 set.reset.controls_tip = 点击区域、鼠标滚轮和卷末行为恢复为默认值。
 set.reset.novel_tip = 纸张、字体、字号和版式恢复为默认值。保留你选择的字体文件。
+lib.min_rating_all = 全部评分
+lib.min_rating_n = {0} 及以上
+lib.min_rating_tip = 只显示达到此评分的书和系列

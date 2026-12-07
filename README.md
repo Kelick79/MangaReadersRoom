@@ -15,7 +15,7 @@ is saved on every page. Nothing extra to install, nothing left behind.
 - [Feature tour with screenshots](docs/index.html): open it in a browser, or
   serve the `docs/` folder with GitHub Pages
 
-## Features (v0.3.3)
+## Features (v0.3.4)
 
 - **Japanese manga mode**: right-to-left, two-page spreads, cover alone.
   Wide pages are shown alone automatically; one key fixes pairs that are
@@ -45,7 +45,8 @@ is saved on every page. Nothing extra to install, nothing left behind.
 - **Library home**: cover bookshelf, continue reading, series grouped by
   folder and file name, shelves (reading, unread, finished, hidden, read
   next, bookmarks, recently added, new volumes, needs tidying), a folder
-  tree, Images / Text filter, sorting by rating, and search. Follows
+  tree, Images / Text filter, rating filter (★4 and up …), sorting by rating,
+  and search. Follows
   Windows light / dark, or pick Night (graphite) or Day (paper and wood).
 - **Organise**: select several books (Ctrl / Shift+click, Ctrl+A), hide
   (files are never deleted), mark read or unread, merge or split series, rate

@@ -933,7 +933,7 @@ impl LibraryView {
 
     fn top_bar(&mut self, ui: &mut egui::Ui, store: &Store, l: &Look, out: &mut Vec<Action>) {
         ui.horizontal(|ui| {
-            let w = (ui.available_width() - 560.0).clamp(160.0, 360.0);
+            let w = (ui.available_width() - 680.0).clamp(140.0, 340.0);
             let r = ui.add(
                 egui::TextEdit::singleline(&mut self.q.search)
                     .hint_text(format!("🔍 {}", t("lib.search")))
@@ -977,6 +977,24 @@ impl LibraryView {
                         }
                     });
             });
+            let stars_label = |n: u8| {
+                if n == 0 {
+                    t("lib.min_rating_all").to_string()
+                } else if n == 5 {
+                    "★★★★★".to_string()
+                } else {
+                    tf("lib.min_rating_n", &["★".repeat(n as usize).as_str()])
+                }
+            };
+            egui::ComboBox::from_id_salt("lib-min-rating")
+                .selected_text(stars_label(self.q.min_rating))
+                .show_ui(ui, |ui| {
+                    for n in [0u8, 5, 4, 3, 2, 1] {
+                        ui.selectable_value(&mut self.q.min_rating, n, stars_label(n));
+                    }
+                })
+                .response
+                .on_hover_text(t("lib.min_rating_tip"));
             if ui.button("⟳").on_hover_text(t("lib.rescan")).clicked() {
                 out.push(Action::Rescan);
             }

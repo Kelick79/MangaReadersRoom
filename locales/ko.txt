@@ -291,3 +291,6 @@ set.reset.no = 취소
 set.reset.view_tip = 쪽 수, 넘김 방향, 표지, 맞춤, 배경, 화질과 선명하게를 권장값으로 되돌립니다. 시리즈와 책마다 정한 설정은 그대로 둡니다.
 set.reset.controls_tip = 클릭 영역, 마우스 휠, 권 끝 동작을 기본값으로 되돌립니다.
 set.reset.novel_tip = 종이, 글꼴, 크기, 레이아웃을 기본값으로 되돌립니다. 직접 고른 글꼴 파일은 그대로 둡니다.
+lib.min_rating_all = 별점 전체
+lib.min_rating_n = {0} 이상
+lib.min_rating_tip = 이 별점 이상인 책과 시리즈만 보기

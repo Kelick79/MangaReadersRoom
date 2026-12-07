@@ -12,6 +12,14 @@ version adds features and a patch version polishes them.
 Planned next: book information (titles, authors, genres) from public
 sources with optional AI help, automatic two-page pairing suggestions.
 
+## [0.3.4] - 2026-12-07
+
+### Added
+- **Browse by rating.** A rating filter next to the sort menu shows only
+  books and series rated ★5, ★4 and up, and so on, on any shelf. A series
+  counts by its own rating, or by the average of its rated volumes until it
+  has one. Combine it with "Rating" sort to see your favourites first.
+
 ## [0.3.3] - 2026-12-07
 
 ### Fixed

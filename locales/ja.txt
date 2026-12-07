@@ -291,3 +291,6 @@ set.reset.no = キャンセル
 set.reset.view_tip = ページ数、綴じ方向、表紙、フィット、背景、画質とシャープを推奨値に戻します。シリーズ・本ごとの設定はそのままです。
 set.reset.controls_tip = クリック範囲、マウスホイール、巻末の動作を既定値に戻します。
 set.reset.novel_tip = 紙、フォント、サイズ、レイアウトを既定値に戻します。選んだフォントファイルはそのままです。
+lib.min_rating_all = すべての評価
+lib.min_rating_n = {0} 以上
+lib.min_rating_tip = この評価以上の本とシリーズだけを表示
