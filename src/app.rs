@@ -167,7 +167,12 @@ impl App {
             pointer_moved: Instant::now(),
         };
         if let Some(p) = initial {
-            app.open(&p);
+            if p.is_dir() {
+                // same rule as dropping a folder: a series folder goes to the library
+                app.dropped(&cc.egui_ctx, &p);
+            } else {
+                app.open(&p);
+            }
         } else if app.store.view.startup == Startup::LastBook
             && let Some(p) = app.last_book()
         {
