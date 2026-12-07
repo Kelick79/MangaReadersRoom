@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to MangaReadersRoom, newest first.
+All notable changes to Manga Readers Room, newest first.
 By **Kelick - Directed by Human**.
 
 Each release section below is also the text of its GitHub Release page.
@@ -11,6 +11,16 @@ version adds features and a patch version polishes them.
 
 Planned next: PDF support (0.3), reading history and bookmarks (0.4),
 automatic two-page pairing suggestions (0.5).
+
+## [0.2.4] - 2026-12-07
+
+### Changed
+- The app's name is now written **Manga Readers Room**, with spaces: window
+  title, Start menu and desktop shortcuts, installer, Apps & features, file
+  properties and the Store listing. Your library, settings and install
+  folder keep their old location, so nothing needs to move.
+- The library sidebar no longer repeats the logo and name that the window
+  title already shows; the shelf filters move up instead.
 
 ## [0.2.3] - 2026-12-07
 
@@ -118,7 +128,10 @@ First preview.
   removes everything and asks before deleting your library data.
   A portable zip is also available.
 
-[Unreleased]: https://github.com/Kelick79/MangaReadersRoom/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/Kelick79/MangaReadersRoom/compare/v0.2.4...HEAD
+[0.2.4]: https://github.com/Kelick79/MangaReadersRoom/releases/tag/v0.2.4
+[0.2.3]: https://github.com/Kelick79/MangaReadersRoom/releases/tag/v0.2.3
+[0.2.2]: https://github.com/Kelick79/MangaReadersRoom/releases/tag/v0.2.2
 [0.2.1]: https://github.com/Kelick79/MangaReadersRoom/releases/tag/v0.2.1
 [0.2.0]: https://github.com/Kelick79/MangaReadersRoom/releases/tag/v0.2.0
 [0.1.0]: https://github.com/Kelick79/MangaReadersRoom/releases/tag/v0.1.0

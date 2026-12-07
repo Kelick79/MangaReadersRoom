@@ -16,7 +16,7 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
         viewport: egui::ViewportBuilder::default()
-            .with_title("MangaReadersRoom")
+            .with_title("Manga Readers Room")
             .with_inner_size([1280.0, 900.0])
             .with_min_inner_size([400.0, 300.0])
             .with_drag_and_drop(true)
@@ -29,6 +29,7 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native(
+        // internal id (window class, eframe storage): keep it, the title above is what shows
         "MangaReadersRoom",
         options,
         Box::new(move |cc| Ok(Box::new(app::App::new(cc, initial)?))),

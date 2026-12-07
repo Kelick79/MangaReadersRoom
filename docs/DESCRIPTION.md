@@ -1,13 +1,14 @@
 # App description
 
-The one source for how MangaReadersRoom describes itself: README, GitHub
+The one source for how Manga Readers Room describes itself: README, GitHub
 Release pages and, later, the Microsoft Store listing. Update it whenever a
 release adds or changes something a reader would notice.
 
-- **Name:** MangaReadersRoom
+- **Name:** Manga Readers Room (written with spaces; `MangaReadersRoom` stays only as the
+  internal id: exe, data folder, repository, Store identity)
 - **Publisher / author:** Kelick - Directed by Human
 - **Category (Store):** Books & reference
-- **Last updated for:** v0.2.1
+- **Last updated for:** v0.2.4
 
 ## Tagline (max 80 characters)
 
@@ -22,7 +23,7 @@ install, nothing left behind.
 
 ## Long description
 
-MangaReadersRoom is a reading room, not a file viewer. Open a folder of
+Manga Readers Room is a reading room, not a file viewer. Open a folder of
 images, a ZIP or CBZ archive, or a text novel, and it remembers where you
 stopped and how you like to read.
 

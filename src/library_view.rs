@@ -292,7 +292,6 @@ pub struct LibraryView {
     pub search: String,
     /// Series being browsed (drilled into), by its key.
     pub series: Option<String>,
-    icon: Option<TextureHandle>,
 }
 
 impl LibraryView {
@@ -302,7 +301,6 @@ impl LibraryView {
             sort: Sort::Recent,
             search: String::new(),
             series: None,
-            icon: None,
         }
     }
 }
@@ -464,22 +462,6 @@ impl LibraryView {
     ) -> Option<Action> {
         let l = look(dark);
         let mut action = None;
-        if self.icon.is_none() {
-            let img = image::load_from_memory(include_bytes!("../packaging/icons/icon-256.png"))
-                .map(|i| i.into_rgba8())
-                .ok();
-            self.icon = img.map(|i| {
-                ui.ctx().load_texture(
-                    "app-icon",
-                    ColorImage::from_rgba_unmultiplied(
-                        [i.width() as usize, i.height() as usize],
-                        i.as_raw(),
-                    ),
-                    egui::TextureOptions::LINEAR,
-                )
-            });
-        }
-
         // ---------------- sidebar
         egui::Panel::left("lib-side")
             .resizable(false)
@@ -490,13 +472,7 @@ impl LibraryView {
                     .inner_margin(egui::Margin::symmetric(14, 18)),
             )
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    if let Some(icon) = &self.icon {
-                        ui.add(egui::Image::new((icon.id(), vec2(30.0, 30.0))));
-                    }
-                    ui.label(egui::RichText::new("MangaReadersRoom").size(15.0).strong());
-                });
-                ui.add_space(16.0);
+                // No logo row: the window title already shows the icon and the name.
                 let count = |f: &Filter| {
                     store
                         .entries
