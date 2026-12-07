@@ -3,6 +3,8 @@ name: CI
 on:
   push:
     branches: [main]
+    # Pushing a version tag (v0.4.0) builds and publishes that release.
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
   # Publishing a GitHub Release builds the installers and attaches them to it.
@@ -91,6 +93,18 @@ jobs:
         with:
           name: MangaReadersRoom-windows-x64-msix
           path: dist/*.msix
+      - name: Publish the GitHub Release for a pushed tag
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          # Notes = every CHANGELOG section since the last published release.
+          $prev = gh release list --repo "${{ github.repository }}" --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName'
+          pwsh packaging/release-notes.ps1 -Tag $env:TAG -Since $prev -Out release-notes.md
+          Get-Content release-notes.md
+          gh release create $env:TAG (Get-ChildItem release).FullName --repo "${{ github.repository }}" --title "$env:TAG" --notes-file release-notes.md --verify-tag
       - name: Attach installers to the GitHub Release
         if: github.event_name == 'release'
         shell: pwsh
