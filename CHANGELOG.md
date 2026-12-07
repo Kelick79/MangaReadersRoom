@@ -9,8 +9,67 @@ version adds features and a patch version polishes them.
 
 ## [Unreleased]
 
-Planned next: PDF support (0.3), reading history and bookmarks (0.4),
-automatic two-page pairing suggestions (0.5).
+Planned next: library cleanup (0.3), reading history and bookmarks,
+automatic two-page pairing suggestions.
+
+## [0.2.7] - 2026-12-07
+
+A more book-like novel page, and firmer lines in shrunk manga pages.
+
+### Changed
+- **Justified text is set like a printed book.** The extra room in a line now
+  goes into the spaces between words instead of between every letter, so
+  words no longer look letter-spaced. Japanese lines without spaces spread
+  it evenly between characters.
+- **Paper presets refined.** Sepia is lighter and less yellow with a deep
+  brown ink (contrast 9.2:1, was 7.2:1); Dark matches the graphite theme with
+  warm grey text; Black uses a softer warm grey that doesn't glare.
+- **RIDIBatang is now the novel serif**, included with the app (about
+  1.4 MB). It was drawn by RIDI for long reading on screens and e-ink, and
+  replaces Windows' old Batang. Licensed under the SIL Open Font License
+  1.1; the licence is installed next to the font. Sans uses Pretendard,
+  Noto Sans KR or Nanum Barun Gothic when installed, before Malgun Gothic.
+- **Manga line weight.** When a page is shrunk a lot (about 1.6x or more),
+  thin ink lines are deepened slightly so they don't fade to grey. White stays
+  white, black stays black, and colour areas are left alone. No setting.
+
+## [0.2.6] - 2026-12-07
+
+PDF books.
+
+### Added
+- **PDF manga and comics.** PDFs now appear on your shelf with their cover
+  and open like any other book: right-to-left two-page spreads with the
+  cover alone, settings that follow the series, the reading position saved
+  on every page, and the next volume from the last page.
+- **Scans open at full quality, fast.** When a PDF page is simply one
+  scanned picture (most manga PDFs), that picture is shown exactly as it
+  is stored in the file: nothing is re-rendered or recompressed, and a page
+  is ready in a few hundredths of a second.
+- **Everything else is rendered by pdfium**, the PDF engine used in Chrome:
+  JPEG 2000 and black-and-white fax/JBIG2 scans, rotated pages, encrypted
+  files and PDFs with real text. pdfium is installed next to the app and
+  is only loaded the first time such a page is opened.
+- A PDF that declares right-to-left reading opens right-to-left even if
+  your default is left-to-right, until you choose a layout for its series.
+- A PDF with real text (not a scan with a hidden OCR layer) is counted as a
+  text book in the library's Comics / Novels filters, with its first page as
+  the cover.
+- `.pdf` is offered in Windows' "Open with" list (never made the default).
+
+### Changed
+- The download is about 4 MB larger because it now includes pdfium.
+
+## [0.2.5] - 2026-12-07
+
+### Added
+- **Restore defaults** at the bottom of the Viewing, Controls and Novels
+  settings tabs. It asks once before resetting. Viewing goes back to the
+  recommended image setup (high quality on: Lanczos scaling in linear light
+  with light sharpening at 0.15), Fit page, theme background, two-page
+  right-to-left spreads with the cover alone. Series and per-book settings,
+  your library and reading positions are not touched; a font file you picked
+  for novels is kept.
 
 ## [0.2.4] - 2026-12-07
 
@@ -128,7 +187,10 @@ First preview.
   removes everything and asks before deleting your library data.
   A portable zip is also available.
 
-[Unreleased]: https://github.com/Kelick79/MangaReadersRoom/compare/v0.2.4...HEAD
+[Unreleased]: https://github.com/Kelick79/MangaReadersRoom/compare/v0.2.7...HEAD
+[0.2.7]: https://github.com/Kelick79/MangaReadersRoom/releases/tag/v0.2.7
+[0.2.6]: https://github.com/Kelick79/MangaReadersRoom/releases/tag/v0.2.6
+[0.2.5]: https://github.com/Kelick79/MangaReadersRoom/releases/tag/v0.2.5
 [0.2.4]: https://github.com/Kelick79/MangaReadersRoom/releases/tag/v0.2.4
 [0.2.3]: https://github.com/Kelick79/MangaReadersRoom/releases/tag/v0.2.3
 [0.2.2]: https://github.com/Kelick79/MangaReadersRoom/releases/tag/v0.2.2

@@ -1,6 +1,6 @@
 [package]
 name = "manga-readers-room"
-version = "0.2.4"
+version = "0.2.7"
 edition = "2024"
 authors = ["Kelick - Directed by Human"]
 description = "A quiet, fast reading room for manga, comics and novels"
@@ -15,7 +15,7 @@ path = "src/main.rs"
 eframe = { version = "0.38", default-features = false, features = ["wgpu", "default_fonts", "system_fonts", "clipboard", "x11", "wayland"] }
 bytemuck = { version = "1", features = ["derive"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
-image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp", "pnm"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 directories = "6"
@@ -27,6 +27,8 @@ chardetng = "1"
 encoding_rs = "0.8"
 sys-locale = "0.3"
 trash = "5.4.0"
+flate2 = "1"
+pdfium-render = { version = "0.9.7", default-features = false, features = ["thread_safe", "pdfium_latest"] }
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"

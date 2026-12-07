@@ -158,6 +158,12 @@ Name: "folder"; Description: "{cm:FolderTask}"
 Source: "..\..\target\release\mrr.exe"; DestDir: "{app}"; DestName: "{#AppExe}"; Flags: ignoreversion
 Source: "..\icons\comic.ico"; DestDir: "{app}\icons"; Flags: ignoreversion
 Source: "..\icons\text.ico"; DestDir: "{app}\icons"; Flags: ignoreversion
+; pdfium renders PDF pages that are not plain embedded pictures (fetched by CI, see
+; packaging/fetch-pdfium.ps1). Loaded only when such a page is opened.
+Source: "..\..\target\release\pdfium.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\target\release\pdfium-licenses.txt"; DestDir: "{app}"; Flags: ignoreversion
+; RIDIBatang, the default serif for novels (OFL 1.1; fetched by CI, see packaging/fetch-font.ps1)
+Source: "..\..\target\release\fonts\*"; DestDir: "{app}\fonts"; Flags: ignoreversion skipifsourcedoesntexist
 
 [InstallDelete]
 ; shortcuts from versions before 0.2.4, named without spaces
@@ -182,6 +188,7 @@ Root: HKA; Subkey: "Software\Classes\MangaReadersRoom.Image\DefaultIcon"; ValueT
 Root: HKA; Subkey: "Software\Classes\MangaReadersRoom.Image\shell\open\command"; ValueType: string; ValueData: """{app}\{#AppExe}"" ""%1"""
 ; --- "Open with" lists (never the default; Windows lets the user choose) ---
 Root: HKA; Subkey: "Software\Classes\.cbz\OpenWithProgids"; ValueType: string; ValueName: "MangaReadersRoom.Comic"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.pdf\OpenWithProgids"; ValueType: string; ValueName: "MangaReadersRoom.Comic"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\.zip\OpenWithProgids"; ValueType: string; ValueName: "MangaReadersRoom.Comic"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\.txt\OpenWithProgids"; ValueType: string; ValueName: "MangaReadersRoom.Text"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\.jpg\OpenWithProgids"; ValueType: string; ValueName: "MangaReadersRoom.Image"; ValueData: ""; Flags: uninsdeletevalue
@@ -197,6 +204,7 @@ Root: HKA; Subkey: "Software\{#AppName}"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\{#AppName}\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "{#AppTitle}"
 Root: HKA; Subkey: "Software\{#AppName}\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Manga, comic and novel reader"
 Root: HKA; Subkey: "Software\{#AppName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".cbz"; ValueData: "MangaReadersRoom.Comic"
+Root: HKA; Subkey: "Software\{#AppName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".pdf"; ValueData: "MangaReadersRoom.Comic"
 Root: HKA; Subkey: "Software\{#AppName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".zip"; ValueData: "MangaReadersRoom.Comic"
 Root: HKA; Subkey: "Software\{#AppName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".txt"; ValueData: "MangaReadersRoom.Text"
 Root: HKA; Subkey: "Software\{#AppName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".jpg"; ValueData: "MangaReadersRoom.Image"

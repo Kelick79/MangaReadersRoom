@@ -1,7 +1,7 @@
 //! Page sources: an image folder or a ZIP/CBZ archive.
 //!
 //! A source only hands out encoded bytes; decoding happens on worker threads.
-//! PDF will be another `PageSource` (pdfium, loaded lazily) so the viewer core does not change.
+//! PDF is another `PageSource` (see `crate::pdf`), so the viewer core does not change.
 
 use std::fs::File;
 use std::io::{self, BufReader, Read};
@@ -10,6 +10,7 @@ use std::sync::Mutex;
 
 pub const IMAGE_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp", "gif", "bmp"];
 pub const ARCHIVE_EXTS: &[&str] = &["zip", "cbz"];
+pub const PDF_EXTS: &[&str] = &["pdf"];
 
 pub fn has_ext(name: &str, exts: &[&str]) -> bool {
     name.rsplit_once('.')
@@ -33,6 +34,14 @@ pub trait PageSource: Send + Sync {
     fn read(&self, i: usize) -> io::Result<Vec<u8>>;
     /// The first `max` bytes of a page; enough to read the image header for its size.
     fn read_head(&self, i: usize, max: usize) -> io::Result<Vec<u8>>;
+    /// A book of text pages (a PDF with a real text layer) rather than pictures.
+    fn is_text_book(&self) -> bool {
+        false
+    }
+    /// The file's own reading direction, when it states one (a PDF's /Direction R2L).
+    fn prefers_rtl(&self) -> Option<bool> {
+        None
+    }
 }
 
 /// Opens whatever the user pointed at. Returns the source and the page to start on
@@ -52,6 +61,9 @@ pub fn open(path: &Path) -> io::Result<(Box<dyn PageSource>, usize)> {
         .unwrap_or_default();
     if has_ext(name, ARCHIVE_EXTS) {
         return Ok((Box::new(ZipSource::open(path)?), 0));
+    }
+    if has_ext(name, PDF_EXTS) {
+        return Ok((Box::new(crate::pdf::PdfSource::open(path)?), 0));
     }
     if has_ext(name, IMAGE_EXTS) {
         let dir = path.parent().unwrap_or(Path::new("."));

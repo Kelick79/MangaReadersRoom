@@ -5,7 +5,7 @@
 By **Kelick - Directed by Human**
 
 Manga Readers Room is a light Windows reader for image folders, ZIP / CBZ
-archives and text novels. Japanese right-to-left two-page spreads are done
+archives, PDFs and text novels. Japanese right-to-left two-page spreads are done
 right, your viewing settings follow each series, and your reading position
 is saved on every page. Nothing extra to install, nothing left behind.
 
@@ -13,7 +13,7 @@ is saved on every page. Nothing extra to install, nothing left behind.
   (installer `setup.exe` or portable zip)
 - [What's new](CHANGELOG.md)
 
-## Features (v0.2.1)
+## Features (v0.2.6)
 
 - **Japanese manga mode**: right-to-left, two-page spreads, cover alone.
   Wide pages are shown alone automatically; one key fixes pairs that are
@@ -31,6 +31,12 @@ is saved on every page. Nothing extra to install, nothing left behind.
   brightness, contrast and gamma.
 - **Viewing options**: backdrop colour, gap between pages, and optional
   gutter shadow, page-turn animation and page number.
+- **PDF**: scanned pages (one picture per page, as in most manga PDFs) are
+  shown exactly as stored in the file, with no re-rendering; other pages
+  (JPEG 2000, fax/JBIG2, text, vector art, encrypted files) are drawn by
+  [pdfium](https://pdfium.googlesource.com/pdfium/), which ships next to the
+  exe and loads only when needed. PDFs with real text count as text books in
+  the library.
 - **Text novels (.txt)**: encoding detection (UTF-8, UTF-16, CP949,
   Shift-JIS), two-page book layout, four themes, serif / sans or your own
   font, size, line spacing, margins, chapters and table of contents.
@@ -40,8 +46,7 @@ is saved on every page. Nothing extra to install, nothing left behind.
 - **Calm screen**: reading bars stay hidden until you move the mouse to the
   top or bottom edge (Tab pins them). Right-click a page for the view menu.
 
-Planned: PDF (0.3), reading history and bookmarks (0.4), automatic pairing
-suggestions (0.5).
+Planned: reading history and bookmarks, automatic pairing suggestions.
 
 ## Install
 
@@ -100,9 +105,16 @@ Delete that one folder and no trace is left.
 ## Build
 
 ```sh
-cargo run --release -- <folder|file.zip|image>
+cargo run --release -- <folder|file.zip|file.pdf|image>
 cargo test --lib
+cargo run --release --example pdf_probe -- book.pdf   # how each PDF page is shown
 ```
+
+PDF pages that are not plain embedded pictures need the pdfium library next
+to the exe (`pdfium.dll`, or `libpdfium.so` on Linux). CI fetches a pinned
+build from [pdfium-binaries](https://github.com/bblanchon/pdfium-binaries)
+with `packaging/fetch-pdfium.ps1`; its licences ship as
+`pdfium-licenses.txt`.
 
 GitHub Actions builds the Windows exe, installer, portable zip and MSIX.
 Publishing a GitHub Release attaches the installer and portable zip to it.
@@ -115,3 +127,9 @@ Microsoft Store packaging is described in [docs/STORE.md](docs/STORE.md).
 - [docs/DESCRIPTION.md](docs/DESCRIPTION.md): tagline, short and long
   description and feature bullets for README, releases and the Store.
   Update both with every release.
+
+## Credits
+
+- Novels are set in **RIDIBatang** (리디바탕) by RIDI Corporation,
+  <https://ridicorp.com/ridibatang/>, under the SIL Open Font License 1.1.
+- PDF pages that are not plain scans are rendered by **pdfium**.

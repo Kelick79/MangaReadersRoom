@@ -11,6 +11,7 @@ struct Params {
     // x: sharpen amount, y: brightness (-1..1), z: contrast (0..2, 1 = none), w: gamma (1 = none)
     p1: vec4<f32>,
     // x: 1 if the render target is *not* sRGB (we must encode ourselves)
+    // y: total shrink factor (source width / destination width, all mip levels together)
     p2: vec4<f32>,
 };
 
@@ -114,6 +115,16 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 
     // Tone adjustments in display (sRGB) space, which is where people judge them.
     var s = to_srgb(color.rgb);
+
+    // Line weight. Averaging in linear light is right for photos, but when a scan is
+    // shrunk a lot, thin black ink lines turn into light grey pixels and the drawing looks
+    // faded. From about 1.6x shrink on, deepen the in-between greys a little (white stays
+    // white, black stays black). Colour areas are left alone.
+    let shrink = P.p2.y;
+    var k = smoothstep(1.6, 3.5, shrink);
+    let sat = max(s.r, max(s.g, s.b)) - min(s.r, min(s.g, s.b));
+    k = k * (1.0 - smoothstep(0.08, 0.25, sat));
+    s = pow(clamp(s, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(1.0 + 0.4 * k));
     s = (s - 0.5) * P.p1.z + 0.5 + P.p1.y;
     s = pow(clamp(s, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(1.0 / P.p1.w));
 

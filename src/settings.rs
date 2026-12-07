@@ -24,6 +24,11 @@ pub fn data_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("data"))
 }
 
+/// Image quality defaults: Lanczos-2 in linear light with a light unsharp mask, which keeps
+/// screen-tone dots and thin lines crisp when a large scan is shrunk to the window.
+pub const DEFAULT_HIGH_QUALITY: bool = true;
+pub const DEFAULT_SHARPEN: f32 = 0.15;
+
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct BookState {
     pub page: usize,
@@ -329,8 +334,8 @@ impl Store {
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_else(|| Store {
-                high_quality: true,
-                sharpen: 0.15,
+                high_quality: DEFAULT_HIGH_QUALITY,
+                sharpen: DEFAULT_SHARPEN,
                 ..Default::default()
             });
         s.path = path;
