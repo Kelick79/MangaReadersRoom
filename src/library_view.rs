@@ -16,6 +16,7 @@ use eframe::egui::{
 use manga_readers_room::i18n::{self, t, tf};
 use manga_readers_room::library::{self, Entry, Kind};
 use manga_readers_room::settings::{self, Store, UiTheme};
+use manga_readers_room::source;
 
 // ---------------------------------------------------------------------------------------
 // Look
@@ -361,7 +362,8 @@ fn paint_cover(ui: &egui::Ui, bg: &mut Background, rect: Rect, e: &Entry, l: &Lo
             Color32::from_black_alpha((26.0 / f) as u8),
         );
     }
-    let tex = if e.kind == Kind::Comic {
+    let is_pdf = source::has_ext(&e.path.to_string_lossy(), source::PDF_EXTS);
+    let tex = if e.kind == Kind::Comic || is_pdf {
         bg.thumb(&e.path).cloned()
     } else {
         None
@@ -403,7 +405,7 @@ fn paint_cover(ui: &egui::Ui, bg: &mut Background, rect: Rect, e: &Entry, l: &Lo
                 p.text(
                     rect.left_top() + vec2(9.0, 8.0),
                     Align2::LEFT_TOP,
-                    "TXT",
+                    if is_pdf { "PDF" } else { "TXT" },
                     FontId::proportional(10.0),
                     Color32::from_white_alpha(170),
                 );

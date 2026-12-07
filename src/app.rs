@@ -201,10 +201,21 @@ impl App {
         match source::open(path) {
             Ok((src, start)) if !src.is_empty() => {
                 let src: Arc<dyn PageSource> = Arc::from(src);
-                self.store.remember(src.id(), Kind::Comic);
+                let kind = if src.is_text_book() {
+                    Kind::Novel
+                } else {
+                    Kind::Comic
+                };
+                self.store.remember(src.id(), kind);
                 let key = Store::key(src.id());
                 let saved_page = self.store.books.get(&key).map(|b| b.page);
-                let (opts, fit, pref) = self.store.resolve_view(src.id());
+                let (mut opts, fit, pref) = self.store.resolve_view(src.id());
+                // A PDF that declares right-to-left reading gets it until the reader
+                // picks a layout for the series or the book. (L2R is the PDF default and
+                // often written without meaning it, so only R2L is honoured.)
+                if pref == PrefSource::Default && src.prefers_rtl() == Some(true) {
+                    opts.rtl = true;
+                }
                 let page = if start > 0 {
                     start
                 } else if from_start {
@@ -757,7 +768,7 @@ impl App {
                     .add_filter(
                         t("dlg.books"),
                         &[
-                            "zip", "cbz", "txt", "jpg", "jpeg", "png", "webp", "gif", "bmp",
+                            "zip", "cbz", "pdf", "txt", "jpg", "jpeg", "png", "webp", "gif", "bmp",
                         ],
                     )
                     .pick_file()

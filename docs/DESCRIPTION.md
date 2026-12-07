@@ -8,7 +8,7 @@ release adds or changes something a reader would notice.
   internal id: exe, data folder, repository, Store identity)
 - **Publisher / author:** Kelick - Directed by Human
 - **Category (Store):** Books & reference
-- **Last updated for:** v0.2.4
+- **Last updated for:** v0.2.6
 
 ## Tagline (max 80 characters)
 
@@ -16,7 +16,7 @@ A quiet, fast reading room for manga, comics and novels.
 
 ## Short description (max 270 characters)
 
-A light, fast reader for manga, comics and text novels. Japanese
+A light, fast reader for manga, comics, PDFs and text novels. Japanese
 right-to-left two-page spreads done right, settings that follow each series,
 and a reading position that is saved on every page. Nothing extra to
 install, nothing left behind.
@@ -24,7 +24,7 @@ install, nothing left behind.
 ## Long description
 
 Manga Readers Room is a reading room, not a file viewer. Open a folder of
-images, a ZIP or CBZ archive, or a text novel, and it remembers where you
+images, a ZIP or CBZ archive, a PDF, or a text novel, and it remembers where you
 stopped and how you like to read.
 
 **Made for Japanese manga.** Books open right-to-left as two-page spreads
@@ -49,7 +49,11 @@ table of contents and four reading themes.
 "continue reading" row and series grouped by volume. Follows Windows light
 and dark mode.
 
-**Light and clean.** A download of about 7 MB. No extra runtimes to install. It never
+**PDF scans without the blur.** Scanned manga PDFs show the pictures stored
+in the file exactly as they are, with no re-rendering, so pages are sharp
+and appear instantly. Other PDFs are drawn by pdfium, the engine in Chrome.
+
+**Light and clean.** A download of about 11 MB. No extra runtimes to install. It never
 takes over your default apps, and all its data lives in one folder.
 
 Interface languages: English, Korean, Japanese, Simplified Chinese,
@@ -64,7 +68,8 @@ Traditional Chinese, Spanish, Brazilian Portuguese, French, German, Russian.
 - Next volume opens from the last page
 - Fit to page, width, height or original size, with zoom and pan
 - GPU high-quality scaling, brightness, contrast and gamma
-- Image folders, ZIP and CBZ (JPEG, PNG, WebP, GIF, BMP)
+- Image folders, ZIP, CBZ and PDF (JPEG, PNG, WebP, GIF, BMP)
+- Scanned PDF pages shown at their original quality, without re-rendering
 - Text novels with encoding detection, chapters and table of contents
 - Bookshelf library with covers, series and continue reading
 - Follows Windows light and dark mode
@@ -73,10 +78,11 @@ Traditional Chinese, Spanish, Brazilian Portuguese, French, German, Russian.
 
 ## Keywords (Store, max 7)
 
-manga, comic reader, cbz, ebook, novel, right-to-left, image viewer
+manga, comic reader, cbz, pdf, novel, right-to-left, image viewer
 
 ## What not to claim yet
 
-PDF, RAR/CBR/7z, bookmarks and reading history are planned, not shipped.
+RAR/CBR/7z, EPUB, bookmarks and reading history are planned, not shipped.
+PDF text is shown as rendered pages; it does not reflow like a TXT novel.
 Translations other than English and Korean have not been reviewed by
 native speakers.

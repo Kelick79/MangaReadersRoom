@@ -2,6 +2,7 @@
 err.no_gpu = GPU 렌더러를 초기화하지 못했습니다
 err.no_images = 이미지가 없습니다: {0}
 err.unsupported = 지원하지 않는 형식입니다: {0}
+err.pdfium_missing = 이런 PDF 페이지를 보려면 앱 옆에 pdfium.dll이 있어야 합니다. Manga Readers Room을 다시 설치하면 복구됩니다.
 err.read_failed = 읽기 실패\n{0}\n{1}
 dlg.books = 책
 btn.open_file = 📂 파일

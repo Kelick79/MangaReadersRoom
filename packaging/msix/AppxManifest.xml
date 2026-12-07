@@ -55,6 +55,7 @@
             <uap:DisplayName>Manga Readers Room</uap:DisplayName>
             <uap:SupportedFileTypes>
               <uap:FileType>.cbz</uap:FileType>
+              <uap:FileType>.pdf</uap:FileType>
               <uap:FileType>.zip</uap:FileType>
               <uap:FileType>.txt</uap:FileType>
               <uap:FileType>.jpg</uap:FileType>

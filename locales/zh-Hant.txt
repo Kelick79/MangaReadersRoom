@@ -2,6 +2,7 @@
 err.no_gpu = 無法初始化 GPU 繪製器
 err.no_images = 找不到圖片: {0}
 err.unsupported = 不支援的格式: {0}
+err.pdfium_missing = 顯示此類 PDF 頁面需要應用程式旁的 pdfium.dll。重新安裝 Manga Readers Room 即可復原。
 err.read_failed = 無法讀取\n{0}\n{1}
 dlg.books = 書籍
 btn.open_file = 📂 開啟

@@ -9,8 +9,35 @@ version adds features and a patch version polishes them.
 
 ## [Unreleased]
 
-Planned next: PDF support (0.3), reading history and bookmarks (0.4),
-automatic two-page pairing suggestions (0.5).
+Planned next: library cleanup (0.3), reading history and bookmarks,
+automatic two-page pairing suggestions.
+
+## [0.2.6] - 2026-12-07
+
+PDF books.
+
+### Added
+- **PDF manga and comics.** PDFs now appear on your shelf with their cover
+  and open like any other book: right-to-left two-page spreads with the
+  cover alone, settings that follow the series, the reading position saved
+  on every page, and the next volume from the last page.
+- **Scans open at full quality, fast.** When a PDF page is simply one
+  scanned picture (most manga PDFs), that picture is shown exactly as it
+  is stored in the file: nothing is re-rendered or recompressed, and a page
+  is ready in a few hundredths of a second.
+- **Everything else is rendered by pdfium**, the PDF engine used in Chrome:
+  JPEG 2000 and black-and-white fax/JBIG2 scans, rotated pages, encrypted
+  files and PDFs with real text. pdfium is installed next to the app and
+  is only loaded the first time such a page is opened.
+- A PDF that declares right-to-left reading opens right-to-left even if
+  your default is left-to-right, until you choose a layout for its series.
+- A PDF with real text (not a scan with a hidden OCR layer) is counted as a
+  text book in the library's Comics / Novels filters, with its first page as
+  the cover.
+- `.pdf` is offered in Windows' "Open with" list (never made the default).
+
+### Changed
+- The download is about 4 MB larger because it now includes pdfium.
 
 ## [0.2.6] - 2026-12-07
 

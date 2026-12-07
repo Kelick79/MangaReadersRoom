@@ -2,6 +2,7 @@
 err.no_gpu = Não foi possível inicializar o renderizador da GPU
 err.no_images = Nenhuma imagem encontrada: {0}
 err.unsupported = Formato não suportado: {0}
+err.pdfium_missing = Páginas PDF como esta precisam do pdfium.dll ao lado do aplicativo. Reinstale o Manga Readers Room para restaurá-lo.
 err.read_failed = Não foi possível ler\n{0}\n{1}
 dlg.books = Livros
 btn.open_file = 📂 Abrir

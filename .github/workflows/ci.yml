@@ -31,18 +31,24 @@ jobs:
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - run: cargo test --lib
       - run: cargo build --release
-      - name: Check the exe has no VC++ runtime dependency
+      - name: Fetch pdfium.dll
+        shell: pwsh
+        run: pwsh packaging/fetch-pdfium.ps1 -Dest target\release
+      - name: Check the exe and pdfium.dll have no VC++ runtime dependency
         shell: pwsh
         run: |
           $dumpbin = Get-ChildItem "C:\Program Files\Microsoft Visual Studio" -Recurse -Filter dumpbin.exe -ErrorAction SilentlyContinue | Where-Object FullName -match 'Hostx64\\x64' | Select-Object -First 1
-          $deps = & $dumpbin.FullName /dependents target\release\mrr.exe
-          $deps
-          if ($deps -match 'VCRUNTIME|MSVCP') { throw "exe depends on the VC++ redistributable" }
+          foreach ($f in "target\release\mrr.exe", "target\release\pdfium.dll") {
+            $deps = & $dumpbin.FullName /dependents $f
+            $deps
+            if ($deps -match 'VCRUNTIME|MSVCP') { throw "$f depends on the VC++ redistributable" }
+          }
       - name: Package portable zip
         shell: pwsh
         run: |
           New-Item -ItemType Directory dist | Out-Null
           Copy-Item target\release\mrr.exe dist\MangaReadersRoom.exe
+          Copy-Item target\release\pdfium.dll, target\release\pdfium-licenses.txt dist\
           "Delete this file to store settings in %APPDATA% instead of next to the exe." | Out-File dist\portable.txt
           Get-Item dist\MangaReadersRoom.exe | Select-Object Name, Length
           $ver = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
