@@ -1,0 +1,551 @@
+//! PDF books.
+//!
+//! Most manga and comic PDFs are scans: every page is one picture, usually a JPEG. Those
+//! pictures are handed to the decoder exactly as they are stored in the file, which is
+//! the fastest path and loses nothing. Pages that are anything else (JPEG 2000, fax or
+//! JBIG2 black-and-white scans, real text, vector art) are rendered by pdfium, which is
+//! loaded only the first time such a page is needed (see [`pdfium`]).
+
+mod content;
+pub mod pdfium;
+pub mod syntax;
+
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
+
+use syntax::{Doc, Obj, Page};
+
+use crate::source::PageSource;
+
+/// Height in pixels of pages rendered by pdfium (sharp on a 4K screen in two-page mode,
+/// and the GPU mip chain makes it cheap to show smaller).
+const RENDER_HEIGHT: f64 = 2600.0;
+const RENDER_MAX_WIDTH: f64 = 4000.0;
+
+/// How one page is turned into pixels.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Plan {
+    /// The page is one embedded JPEG: pass its bytes through untouched.
+    Jpeg { offset: u64, len: u64 },
+    /// One embedded uncompressed or Flate-compressed bitmap.
+    Bitmap {
+        obj: u32,
+        width: u32,
+        height: u32,
+        /// 1 (gray) or 3 (RGB)
+        channels: u8,
+        /// 1 or 8
+        bits: u8,
+        /// For 1-bit images: the PDF's Decode array maps 0 to white.
+        inverted: bool,
+    },
+    /// Let pdfium draw the page.
+    Render,
+}
+
+/// What the scanner learned about a page.
+#[derive(Clone, Debug)]
+pub struct PageFacts {
+    pub plan: Plan,
+    /// One picture covers (nearly) the whole page.
+    pub full_page_image: bool,
+    /// The page shows text that is meant to be seen (not an invisible OCR layer).
+    pub visible_text: bool,
+}
+
+struct Slot {
+    page: Option<Page>,
+    /// Size in points after rotation, for the layout before any decoding.
+    size_pt: (f64, f64),
+    facts: OnceLock<PageFacts>,
+}
+
+pub struct PdfSource {
+    path: PathBuf,
+    doc: Option<Arc<Doc>>,
+    pages: Vec<Slot>,
+    names: Vec<String>,
+    pdfium: OnceLock<Result<pdfium::Document, String>>,
+    /// The catalog's /ViewerPreferences /Direction, when it says R2L or L2R.
+    direction_rtl: Option<bool>,
+}
+
+impl PdfSource {
+    pub fn open(path: &Path) -> io::Result<Self> {
+        let parsed = Doc::open(path).and_then(|d| {
+            let pages = d.pages(usize::MAX)?;
+            Ok((d, pages))
+        });
+        let (doc, slots, pdfium_doc) = match parsed {
+            Ok((doc, pages)) if !pages.is_empty() => {
+                let slots: Vec<Slot> = pages
+                    .into_iter()
+                    .map(|p| {
+                        let (w, h) = (p.width(), p.height());
+                        let size_pt = if p.rotate % 180 == 90 { (h, w) } else { (w, h) };
+                        Slot {
+                            page: Some(p),
+                            size_pt,
+                            facts: OnceLock::new(),
+                        }
+                    })
+                    .collect();
+                (Some(Arc::new(doc)), slots, OnceLock::new())
+            }
+            other => {
+                // Our reader could not follow this file (encrypted, damaged ...): pdfium
+                // does everything, if it is there.
+                let why = match other {
+                    Err(e) => e.to_string(),
+                    Ok(_) => "no pages".into(),
+                };
+                log::info!(
+                    "{}: native PDF reader gave up ({why}); using pdfium",
+                    path.display()
+                );
+                let d = pdfium::Document::open(path).map_err(io::Error::other)?;
+                let slots: Vec<Slot> = d
+                    .page_sizes()
+                    .into_iter()
+                    .map(|size_pt| Slot {
+                        page: None,
+                        size_pt,
+                        facts: OnceLock::from(PageFacts {
+                            plan: Plan::Render,
+                            full_page_image: false,
+                            visible_text: false,
+                        }),
+                    })
+                    .collect();
+                let cell = OnceLock::new();
+                let _ = cell.set(Ok(d));
+                (None, slots, cell)
+            }
+        };
+        let direction_rtl = doc.as_ref().and_then(|d| reading_direction(d));
+        let digits = slots.len().to_string().len();
+        let names = (1..=slots.len())
+            .map(|i| format!("{i:0digits$}.page"))
+            .collect();
+        Ok(Self {
+            path: path.to_path_buf(),
+            doc,
+            pages: slots,
+            names,
+            pdfium: pdfium_doc,
+            direction_rtl,
+        })
+    }
+
+    pub fn facts(&self, i: usize) -> &PageFacts {
+        self.pages[i].facts.get_or_init(|| {
+            match (&self.doc, &self.pages[i].page) {
+                (Some(doc), Some(p)) => analyse(doc, p),
+                _ => None,
+            }
+            .unwrap_or(PageFacts {
+                plan: Plan::Render,
+                full_page_image: false,
+                visible_text: false,
+            })
+        })
+    }
+
+    fn render_size(&self, i: usize) -> (u32, u32) {
+        let (w, h) = self.pages[i].size_pt;
+        let (w, h) = (w.max(1.0), h.max(1.0));
+        let scale = (RENDER_HEIGHT / h).min(RENDER_MAX_WIDTH / w);
+        (
+            (w * scale).round().max(1.0) as u32,
+            (h * scale).round().max(1.0) as u32,
+        )
+    }
+
+    fn pdfium(&self) -> io::Result<&pdfium::Document> {
+        self.pdfium
+            .get_or_init(|| pdfium::Document::open(&self.path))
+            .as_ref()
+            .map_err(|e| io::Error::other(e.clone()))
+    }
+
+    fn render(&self, i: usize) -> io::Result<Vec<u8>> {
+        let (w, h) = self.render_size(i);
+        let (rgb, w, h) = self.pdfium()?.render(i, w, h).map_err(io::Error::other)?;
+        Ok(pnm(&rgb, w, h, 3))
+    }
+
+    fn bitmap(&self, i: usize, plan: &Plan) -> Result<Vec<u8>, syntax::Error> {
+        let Plan::Bitmap {
+            obj,
+            width,
+            height,
+            channels,
+            bits,
+            inverted,
+        } = *plan
+        else {
+            unreachable!()
+        };
+        let doc = self
+            .doc
+            .as_ref()
+            .ok_or(syntax::Error::Syntax("no document"))?;
+        let data = doc.stream_decoded(&*doc.get(obj)?)?;
+        let _ = i;
+        let (w, h, c) = (width as usize, height as usize, channels as usize);
+        let pixels = if bits == 8 {
+            let need = w * h * c;
+            if data.len() < need {
+                return Err(syntax::Error::Syntax("short image data"));
+            }
+            data[..need].to_vec()
+        } else {
+            // 1 bit per pixel, rows padded to whole bytes; 0 = black unless inverted
+            let row = w.div_ceil(8);
+            if data.len() < row * h {
+                return Err(syntax::Error::Syntax("short image data"));
+            }
+            let mut out = Vec::with_capacity(w * h);
+            for y in 0..h {
+                let r = &data[y * row..(y + 1) * row];
+                for x in 0..w {
+                    let bit = r[x / 8] >> (7 - x % 8) & 1;
+                    let white = (bit == 1) != inverted;
+                    out.push(if white { 255 } else { 0 });
+                }
+            }
+            out
+        };
+        Ok(pnm(&pixels, width, height, c as u8))
+    }
+
+    /// True for a PDF that is a text book rather than a picture book (see [`is_text_book`]).
+    pub fn looks_like_text(&self) -> bool {
+        let n = self.pages.len();
+        if self.doc.is_none() || n == 0 {
+            return false;
+        }
+        verdict(sample(n).into_iter().map(|i| self.facts(i)))
+    }
+}
+
+/// The document's declared reading direction (`/ViewerPreferences << /Direction /R2L >>`).
+fn reading_direction(doc: &Doc) -> Option<bool> {
+    let root = doc.dict(doc.trailer.get("Root")?).ok()?;
+    let vp = doc.dict(root.get("ViewerPreferences")?).ok()?;
+    match doc.resolve(vp.get("Direction")?).ok()?.as_name()? {
+        b"R2L" => Some(true),
+        b"L2R" => Some(false),
+        _ => None,
+    }
+}
+
+/// Spread up to 8 page indices over the book, skipping the cover when there is a choice.
+fn sample(n: usize) -> Vec<usize> {
+    if n <= 8 {
+        return (0..n).collect();
+    }
+    let mut v: Vec<usize> = (0..8).map(|k| 1 + k * (n - 2) / 7).collect();
+    v.dedup();
+    v
+}
+
+fn verdict<'a>(facts: impl Iterator<Item = &'a PageFacts>) -> bool {
+    let (mut pictures, mut texts, mut total) = (0, 0, 0);
+    for f in facts {
+        total += 1;
+        if f.full_page_image {
+            pictures += 1;
+        } else if f.visible_text {
+            texts += 1;
+        }
+    }
+    // A scan with an OCR layer is still a picture book: only pages without a full-page
+    // picture and with visible text count as text.
+    total > 0 && texts * 2 > total && pictures * 2 < total
+}
+
+/// Does this PDF have a real text layer, i.e. is it a text book rather than a scan?
+/// Reads only the file's index and a few sampled pages. Unreadable PDFs answer false.
+pub fn is_text_book(path: &Path) -> bool {
+    let Ok(doc) = Doc::open(path) else {
+        return false;
+    };
+    // Only the sampled pages are needed, but their indices depend on the page count,
+    // which the catalog's /Count gives without walking the tree.
+    let count = doc
+        .dict(doc.trailer.get("Root").unwrap_or(&Obj::Null))
+        .ok()
+        .and_then(|r| doc.dict(r.get("Pages")?).ok())
+        .and_then(|p| p.get("Count")?.as_int())
+        .unwrap_or(8)
+        .max(1) as usize;
+    let idx = sample(count);
+    let last = idx.last().copied().unwrap_or(0);
+    let Ok(pages) = doc.pages(last + 1) else {
+        return false;
+    };
+    let facts: Vec<PageFacts> = idx
+        .iter()
+        .filter_map(|&i| pages.get(i))
+        .filter_map(|p| analyse(&doc, p))
+        .collect();
+    verdict(facts.iter())
+}
+
+/// Binary PGM (1 channel) or PPM (3 channels).
+fn pnm(pixels: &[u8], w: u32, h: u32, channels: u8) -> Vec<u8> {
+    let magic = if channels == 1 { "P5" } else { "P6" };
+    let mut out = format!("{magic}\n{w} {h}\n255\n").into_bytes();
+    out.extend_from_slice(pixels);
+    out
+}
+
+/// Work out how to show a page: is it one picture we can pass straight through?
+fn analyse(doc: &Doc, page: &Page) -> Option<PageFacts> {
+    let resources = page
+        .resources
+        .as_ref()
+        .and_then(|r| doc.dict(r).ok())
+        .unwrap_or_default();
+    let xobjects = resources
+        .get("XObject")
+        .and_then(|x| doc.dict(x).ok())
+        .unwrap_or_default();
+
+    // Concatenate the content stream(s).
+    let mut content = Vec::new();
+    let contents = doc
+        .resolve(page.dict.get("Contents").unwrap_or(&Obj::Null))
+        .ok()?;
+    let parts: Vec<Obj> = match contents {
+        Obj::Array(a) => a,
+        Obj::Null => vec![],
+        o => vec![o],
+    };
+    for p in parts {
+        let s = match p {
+            Obj::Ref(n, _) => (*doc.get(n).ok()?).clone(),
+            o => o,
+        };
+        content.extend(doc.stream_decoded(&s).ok()?);
+        content.push(b'\n');
+        if content.len() > 4 << 20 {
+            break;
+        }
+    }
+    let summary = content::scan(&content);
+
+    let render = |full_page_image| {
+        Some(PageFacts {
+            plan: Plan::Render,
+            full_page_image,
+            visible_text: summary.visible_text,
+        })
+    };
+    // Exactly one picture drawn, nothing else that pdfium would have to draw on top.
+    if summary.draws.len() != 1 || summary.inline_image {
+        return render(false);
+    }
+    let (name, bbox) = &summary.draws[0];
+    let xo_ref = xobjects.get(std::str::from_utf8(name).ok()?)?;
+    let obj_num = match xo_ref {
+        Obj::Ref(n, _) => Some(*n),
+        _ => None,
+    };
+    let xo = doc.resolve(xo_ref).ok()?;
+    let Obj::Stream(d, data) = &xo else {
+        return render(false);
+    };
+    if !d.get("Subtype").is_some_and(|s| s.is_name("Image")) {
+        // a Form XObject: could be anything
+        return render(false);
+    }
+    let width = doc.resolve(d.get("Width")?).ok()?.as_int()?.max(0) as u32;
+    let height = doc.resolve(d.get("Height")?).ok()?.as_int()?.max(0) as u32;
+
+    // Does it cover the page? Compare the drawn box with the visible page area.
+    let r = page.rect;
+    let page_area = (r[2] - r[0]) * (r[3] - r[1]);
+    let ix0 = bbox[0].max(r[0]);
+    let iy0 = bbox[1].max(r[1]);
+    let ix1 = bbox[2].min(r[2]);
+    let iy1 = bbox[3].min(r[3]);
+    let covered = ((ix1 - ix0).max(0.0) * (iy1 - iy0).max(0.0)) / page_area.max(1.0);
+    let full = covered > 0.9 && width >= 300 && height >= 300;
+    if !full || summary.visible_text || summary.other_paint_after_image || page.rotate != 0 {
+        return render(full);
+    }
+    // Rotated or mirrored placement would need transforming; leave it to pdfium.
+    if !summary.upright {
+        return render(full);
+    }
+
+    if d.get("ImageMask").is_some_and(|m| m == &Obj::Bool(true))
+        || d.get("SMask").is_some()
+        || d.get("Mask").is_some()
+    {
+        return render(full);
+    }
+    let filters = syntax::filter_names(d, doc).ok()?;
+    let cs = doc
+        .resolve(d.get("ColorSpace").unwrap_or(&Obj::Null))
+        .ok()?;
+    let channels = colour_channels(doc, &cs);
+    let bits = doc
+        .resolve(d.get("BitsPerComponent").unwrap_or(&Obj::Int(8)))
+        .ok()?
+        .as_int()
+        .unwrap_or(8);
+    let decode = doc
+        .resolve(d.get("Decode").unwrap_or(&Obj::Null))
+        .ok()?
+        .as_array()
+        .map(|a| a.iter().filter_map(Obj::as_f64).collect::<Vec<_>>());
+
+    let plan = match filters.last().map(Vec::as_slice) {
+        Some(b"DCTDecode" | b"DCT")
+            if filters.len() == 1 && matches!(channels, Some(1 | 3)) && decode.is_none() =>
+        {
+            let syntax::StreamData::File { offset, len } = *data;
+            Plan::Jpeg { offset, len }
+        }
+        None | Some(b"FlateDecode" | b"Fl")
+            if filters.iter().all(|f| f == b"FlateDecode" || f == b"Fl") =>
+        {
+            let inverted = match decode.as_deref() {
+                None => false,
+                Some([a, b]) if *a == 0.0 && *b == 1.0 => false,
+                Some([a, b]) if *a == 1.0 && *b == 0.0 && bits == 1 => true,
+                _ => return render(full),
+            };
+            match (channels, bits, obj_num) {
+                (Some(c @ (1 | 3)), 8, Some(obj)) if !inverted => Plan::Bitmap {
+                    obj,
+                    width,
+                    height,
+                    channels: c,
+                    bits: 8,
+                    inverted,
+                },
+                (Some(1), 1, Some(obj)) => Plan::Bitmap {
+                    obj,
+                    width,
+                    height,
+                    channels: 1,
+                    bits: 1,
+                    inverted,
+                },
+                _ => return render(full),
+            }
+        }
+        // JPEG 2000, CCITT fax, JBIG2 ...
+        _ => return render(full),
+    };
+    Some(PageFacts {
+        plan,
+        full_page_image: true,
+        visible_text: false,
+    })
+}
+
+/// Channel count of a colour space we can pass through, or None (CMYK, indexed, Lab ...).
+fn colour_channels(doc: &Doc, cs: &Obj) -> Option<u8> {
+    match cs {
+        Obj::Name(n) => match n.as_slice() {
+            b"DeviceGray" | b"G" | b"CalGray" => Some(1),
+            b"DeviceRGB" | b"RGB" | b"CalRGB" => Some(3),
+            _ => None,
+        },
+        Obj::Array(a) => {
+            let kind = a.first()?.as_name()?;
+            match kind {
+                b"ICCBased" => {
+                    let n = doc.dict(a.get(1)?).ok()?.get("N")?.as_int()?;
+                    match n {
+                        1 => Some(1),
+                        3 => Some(3),
+                        _ => None,
+                    }
+                }
+                b"CalGray" => Some(1),
+                b"CalRGB" => Some(3),
+                _ => None,
+            }
+        }
+        // DCT images may leave it out; the JPEG itself says what it is.
+        Obj::Null => Some(3),
+        _ => None,
+    }
+}
+
+impl PageSource for PdfSource {
+    fn id(&self) -> &Path {
+        &self.path
+    }
+    fn title(&self) -> String {
+        self.path
+            .file_stem()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    }
+    fn len(&self) -> usize {
+        self.pages.len()
+    }
+    fn page_name(&self, i: usize) -> &str {
+        &self.names[i]
+    }
+    fn read(&self, i: usize) -> io::Result<Vec<u8>> {
+        let plan = self.facts(i).plan.clone();
+        let direct = match &plan {
+            Plan::Jpeg { offset, len } => self
+                .doc
+                .as_ref()
+                .map(|d| d.read_at(*offset, *len as usize))
+                .transpose()
+                .map_err(|e| e.to_string()),
+            Plan::Bitmap { .. } => self.bitmap(i, &plan).map(Some).map_err(|e| e.to_string()),
+            Plan::Render => Ok(None),
+        };
+        match direct {
+            Ok(Some(bytes)) => Ok(bytes),
+            Ok(None) => self.render(i),
+            Err(e) => {
+                log::warn!(
+                    "{} page {}: {e}; rendering with pdfium",
+                    self.path.display(),
+                    i + 1
+                );
+                self.render(i)
+            }
+        }
+    }
+    fn read_head(&self, i: usize, max: usize) -> io::Result<Vec<u8>> {
+        match &self.facts(i).plan {
+            Plan::Jpeg { offset, len } => match &self.doc {
+                Some(d) => d
+                    .read_at(*offset, (*len as usize).min(max))
+                    .map_err(io::Error::other),
+                None => Ok(Vec::new()),
+            },
+            // A PNM header is enough for the size probe; no need to inflate or render.
+            Plan::Bitmap {
+                width,
+                height,
+                channels,
+                ..
+            } => Ok(pnm(&[], *width, *height, *channels)),
+            Plan::Render => {
+                let (w, h) = self.render_size(i);
+                Ok(pnm(&[], w, h, 3))
+            }
+        }
+    }
+    fn is_text_book(&self) -> bool {
+        self.looks_like_text()
+    }
+    fn prefers_rtl(&self) -> Option<bool> {
+        self.direction_rtl
+    }
+}

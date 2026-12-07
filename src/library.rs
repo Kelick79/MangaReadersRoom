@@ -101,10 +101,21 @@ pub fn classify(path: &Path) -> Option<Kind> {
     }
     if source::has_ext(name, ARCHIVE_EXTS) {
         Some(Kind::Comic)
+    } else if source::has_ext(name, source::PDF_EXTS) {
+        Some(pdf_kind(path))
     } else if source::has_ext(name, &["txt"]) {
         Some(Kind::Novel)
     } else {
         None
+    }
+}
+
+/// A PDF with a real text layer is a text book; scans (even with OCR text) are comics.
+pub fn pdf_kind(path: &Path) -> Kind {
+    if crate::pdf::is_text_book(path) {
+        Kind::Novel
+    } else {
+        Kind::Comic
     }
 }
 
@@ -150,6 +161,9 @@ fn walk(dir: &Path, depth: usize, out: &mut Vec<(PathBuf, Kind)>) {
             subdirs.push(p);
         } else if source::has_ext(&name, ARCHIVE_EXTS) {
             out.push((p, Kind::Comic));
+        } else if source::has_ext(&name, source::PDF_EXTS) {
+            let k = pdf_kind(&p);
+            out.push((p, k));
         } else if source::has_ext(&name, &["txt"]) {
             out.push((p, Kind::Novel));
         } else if source::has_ext(&name, IMAGE_EXTS) {

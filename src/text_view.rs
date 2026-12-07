@@ -574,7 +574,10 @@ pub fn draw(ui: &mut egui::Ui, book: &mut TextBook, s: &TextStyle) -> bool {
         pal.dim,
     );
 
-    book.atlas = Some(ui.ctx().fonts(|f| (*f.options(), f.font_atlas_fill_ratio())));
+    book.atlas = Some(
+        ui.ctx()
+            .fonts(|f| (*f.options(), f.font_atlas_fill_ratio())),
+    );
     book.pos != before
 }
 
