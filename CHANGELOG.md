@@ -92,7 +92,7 @@ First preview.
   your own font file, chapter detection with a table of contents.
 - **Library home**: covers on a bookshelf, continue reading, series
   grouped with volume counts, filters and search. Follows Windows
-  light / dark, or pick Night (graphite) or Day (paper and wood).
+  light / dark, or pick Night (indigo) or Day (paper and wood).
 - Interface in 10 languages, following your Windows language.
 - **Clean install**: per-user installer without admin rights, nothing
   extra to install (no VC++ runtime, WebView2 or .NET). Registers under
