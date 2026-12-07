@@ -2,7 +2,7 @@
 err.no_gpu = Impossible d'initialiser le moteur de rendu GPU
 err.no_images = Aucune image trouvée : {0}
 err.unsupported = Format non pris en charge : {0}
-err.pdfium_missing = Ces pages PDF nécessitent pdfium.dll à côté de l'application. Réinstallez MangaReadersRoom pour le restaurer.
+err.pdfium_missing = Ces pages PDF nécessitent pdfium.dll à côté de l'application. Réinstallez Manga Readers Room pour le restaurer.
 err.read_failed = Lecture impossible\n{0}\n{1}
 dlg.books = Livres
 btn.open_file = 📂 Ouvrir

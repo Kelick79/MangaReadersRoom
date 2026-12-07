@@ -549,3 +549,141 @@ impl PageSource for PdfSource {
         self.direction_rtl
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A one-page PDF whose page is `image` (a stream dict body + data), drawn by `content`.
+    fn tiny_pdf(image_dict: &str, image: &[u8], content: &str, extra_catalog: &str) -> Vec<u8> {
+        let mut out = b"%PDF-1.7\n".to_vec();
+        let mut offs = Vec::new();
+        let mut obj = |out: &mut Vec<u8>, body: Vec<u8>| {
+            offs.push(out.len());
+            out.extend(format!("{} 0 obj\n", offs.len()).bytes());
+            out.extend(body);
+            out.extend(b"\nendobj\n");
+        };
+        obj(
+            &mut out,
+            format!("<< /Type /Catalog /Pages 2 0 R {extra_catalog} >>").into_bytes(),
+        );
+        obj(
+            &mut out,
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 300 400] >>".to_vec(),
+        );
+        obj(
+            &mut out,
+            b"<< /Type /Page /Parent 2 0 R /Resources << /XObject << /Im0 5 0 R >> >> /Contents 4 0 R >>"
+                .to_vec(),
+        );
+        obj(
+            &mut out,
+            format!(
+                "<< /Length {} >>\nstream\n{content}\nendstream",
+                content.len() + 0
+            )
+            .into_bytes(),
+        );
+        let mut img = format!(
+            "<< /Type /XObject /Subtype /Image {image_dict} /Length {} >>\nstream\n",
+            image.len()
+        )
+        .into_bytes();
+        img.extend_from_slice(image);
+        img.extend(b"\nendstream");
+        obj(&mut out, img);
+        let xref = out.len();
+        out.extend(format!("xref\n0 {}\n0000000000 65535 f \n", offs.len() + 1).bytes());
+        for o in &offs {
+            out.extend(format!("{o:010} 00000 n \n").bytes());
+        }
+        out.extend(
+            format!(
+                "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+                offs.len() + 1
+            )
+            .bytes(),
+        );
+        out
+    }
+
+    fn write(name: &str, bytes: &[u8]) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("mrr-pdf-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join(name);
+        std::fs::write(&p, bytes).unwrap();
+        p
+    }
+
+    #[test]
+    fn scanned_jpeg_page_passes_through() {
+        let mut jpeg = Vec::new();
+        image::RgbImage::from_pixel(600, 800, image::Rgb([200, 10, 10]))
+            .write_to(
+                &mut std::io::Cursor::new(&mut jpeg),
+                image::ImageFormat::Jpeg,
+            )
+            .unwrap();
+        let pdf = tiny_pdf(
+            "/Width 600 /Height 800 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode",
+            &jpeg,
+            "q 300 0 0 400 0 0 cm /Im0 Do Q",
+            "/ViewerPreferences << /Direction /R2L >>",
+        );
+        let p = write("スキャン 第1巻.pdf", &pdf);
+        let src = PdfSource::open(&p).unwrap();
+        assert_eq!(src.len(), 1);
+        assert!(matches!(src.facts(0).plan, Plan::Jpeg { .. }));
+        assert_eq!(src.read(0).unwrap(), jpeg);
+        assert_eq!(src.prefers_rtl(), Some(true));
+        assert!(!is_text_book(&p));
+    }
+
+    #[test]
+    fn gray_flate_page_becomes_pgm() {
+        use std::io::Write;
+        let px: Vec<u8> = (0..400 * 500).map(|i| (i % 251) as u8).collect();
+        let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+        z.write_all(&px).unwrap();
+        let data = z.finish().unwrap();
+        let pdf = tiny_pdf(
+            "/Width 400 /Height 500 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode",
+            &data,
+            "q 300 0 0 400 0 0 cm /Im0 Do Q BT 3 Tr (ocr) Tj ET",
+            "",
+        );
+        let p = write("gray.pdf", &pdf);
+        let src = PdfSource::open(&p).unwrap();
+        assert!(matches!(src.facts(0).plan, Plan::Bitmap { bits: 8, .. }));
+        let img = image::load_from_memory(&src.read(0).unwrap())
+            .unwrap()
+            .into_luma8();
+        assert_eq!(img.dimensions(), (400, 500));
+        assert_eq!(img.as_raw(), &px);
+        // the size probe needs only the header
+        let head = src.read_head(0, 64).unwrap();
+        let dims = image::ImageReader::new(std::io::Cursor::new(head))
+            .with_guessed_format()
+            .unwrap()
+            .into_dimensions()
+            .unwrap();
+        assert_eq!(dims, (400, 500));
+    }
+
+    #[test]
+    fn small_or_partial_pictures_are_rendered() {
+        let pdf = tiny_pdf(
+            "/Width 600 /Height 800 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode",
+            b"not really a jpeg",
+            "q 100 0 0 120 20 20 cm /Im0 Do Q BT /F1 12 Tf (Chapter 1) Tj ET",
+            "",
+        );
+        let p = write("partial.pdf", &pdf);
+        let src = PdfSource::open(&p).unwrap();
+        let f = src.facts(0);
+        assert_eq!(f.plan, Plan::Render);
+        assert!(!f.full_page_image && f.visible_text);
+        assert!(is_text_book(&p));
+    }
+}
