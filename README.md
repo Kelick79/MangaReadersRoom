@@ -15,7 +15,7 @@ is saved on every page. Nothing extra to install, nothing left behind.
 - [Feature tour with screenshots](docs/index.html): open it in a browser, or
   serve the `docs/` folder with GitHub Pages
 
-## Features (v0.4.0)
+## Features (v0.4.1)
 
 - **Japanese manga mode**: right-to-left, two-page spreads, cover alone.
   Wide pages are shown alone automatically; one key fixes pairs that are
@@ -56,6 +56,13 @@ is saved on every page. Nothing extra to install, nothing left behind.
   (files are never deleted), mark read or unread, merge or split series, rate
   books and series, drag to order Read next and the volumes of a series,
   drop a folder or book on the window to add it.
+- **External drives**: unplug the drive and its books stay on the shelf,
+  greyed out ("Not connected"), with every record kept; they come back by
+  themselves when it is plugged in, even under another drive letter. Books
+  moved or renamed in Explorer keep their progress and ratings. Books
+  deleted outside the app wait under Needs tidying → Not found until you
+  forget them (with undo). "Change location…" points a moved library
+  folder to its new place.
 - **Bookmarks**: B while reading; the Bookmarks shelf opens the book at that
   page.
 - **Book information** (off until you turn it on): genres, tags, authors,

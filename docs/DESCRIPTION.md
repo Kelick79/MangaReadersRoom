@@ -8,7 +8,7 @@ release adds or changes something a reader would notice.
   internal id: exe, data folder, repository, Store identity)
 - **Publisher / author:** Kelick - Directed by Human
 - **Category (Store):** Books & reference
-- **Last updated for:** v0.4.0
+- **Last updated for:** v0.4.1
 
 ## Tagline (max 80 characters)
 
@@ -57,6 +57,12 @@ and hide what you don't want to see. Books without a cover picture get a
 cloth-bound cover with the title in gilt serif type. Smooth with thousands of books. Follows
 Windows light and dark mode.
 
+**Happy on an external drive.** Unplug the drive and its books wait on the
+shelf, greyed out, with every position, rating and bookmark kept. Plug it
+back in, even under another drive letter, and they are back within seconds.
+Books you move or rename keep their records too, and nothing is forgotten
+unless you say so.
+
 **It knows your books.** Turn on book information and each series gets
 its genres, tags, authors and status from AniList, MangaUpdates and Open
 Library, with no account or key. Filter the shelf by genre or tag. Unsure
@@ -89,6 +95,7 @@ Traditional Chinese, Spanish, Brazilian Portuguese, French, German, Russian.
 - Text novels with encoding detection, chapters and table of contents
 - Bookshelf library with covers, series and continue reading
 - Read-next list, star ratings, bookmarks and hidden books
+- Libraries on external drives: unplugged books wait, greyed out, records kept
 - Series recognised from folders, even for files named only "003"
 - Genres, tags, authors and status from AniList, MangaUpdates and Open Library
 - Optional AI help through your own Claude or Codex CLI
