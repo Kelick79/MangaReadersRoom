@@ -1,10 +1,10 @@
-# MangaReadersRoom
+# Manga Readers Room
 
 **A quiet, fast reading room for manga, comics and novels.**
 
 By **Kelick - Directed by Human**
 
-MangaReadersRoom is a light Windows reader for image folders, ZIP / CBZ
+Manga Readers Room is a light Windows reader for image folders, ZIP / CBZ
 archives and text novels. Japanese right-to-left two-page spreads are done
 right, your viewing settings follow each series, and your reading position
 is saved on every page. Nothing extra to install, nothing left behind.

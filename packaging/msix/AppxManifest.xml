@@ -15,7 +15,7 @@
   <Identity Name="$IDENTITY_NAME$" Publisher="$PUBLISHER$" Version="$VERSION$" ProcessorArchitecture="x64" />
 
   <Properties>
-    <DisplayName>MangaReadersRoom</DisplayName>
+    <DisplayName>Manga Readers Room</DisplayName>
     <PublisherDisplayName>$PUBLISHER_DISPLAY_NAME$</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
@@ -40,7 +40,7 @@
   <Applications>
     <Application Id="MangaReadersRoom" Executable="MangaReadersRoom.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
-        DisplayName="MangaReadersRoom"
+        DisplayName="Manga Readers Room"
         Description="Fast manga, comic and novel reader"
         BackgroundColor="transparent"
         Square150x150Logo="Assets\Square150x150Logo.png"
@@ -52,7 +52,7 @@
              without the user choosing it. -->
         <uap:Extension Category="windows.fileTypeAssociation">
           <uap:FileTypeAssociation Name="mrr.books">
-            <uap:DisplayName>MangaReadersRoom</uap:DisplayName>
+            <uap:DisplayName>Manga Readers Room</uap:DisplayName>
             <uap:SupportedFileTypes>
               <uap:FileType>.cbz</uap:FileType>
               <uap:FileType>.zip</uap:FileType>

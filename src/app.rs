@@ -1793,19 +1793,19 @@ impl eframe::App for App {
 
         let title = if let Some(b) = &self.book {
             format!(
-                "{} — {}/{} — MangaReadersRoom",
+                "{} — {}/{} — Manga Readers Room",
                 b.src.title(),
                 b.page + 1,
                 b.src.len()
             )
         } else if let Some(t) = &self.text {
             format!(
-                "{} — {:.0}% — MangaReadersRoom",
+                "{} — {:.0}% — Manga Readers Room",
                 t.title(),
                 t.progress() * 100.0
             )
         } else {
-            "MangaReadersRoom".to_string()
+            "Manga Readers Room".to_string()
         };
         if title != self.last_title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
