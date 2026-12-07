@@ -12,6 +12,29 @@ version adds features and a patch version polishes them.
 Planned next: book information (titles, authors, genres) from public
 sources with optional AI help, automatic two-page pairing suggestions.
 
+## [0.3.5] - 2026-12-07
+
+Novels: readable text with every font, a real font menu, calmer spacing.
+
+### Fixed
+- **Text no longer turns invisible on light paper.** Some Windows fonts,
+  Batang among them, carry small pixel bitmaps for body sizes, and the text
+  engine drew those letters in white whatever the paper. The app now always
+  draws the letter outlines, in the paper's own ink colour, on all four papers
+  in both day and night app themes.
+- **Justified lines no longer get stray wide gaps.** The justified layout
+  could wrap a line one word earlier than planned, so a line received another
+  line's spacing. Line breaks are now checked to match. Word spaces also grow
+  by at most 0.35 em; a hair of letter spacing takes the rest, as Korean
+  typesetting does, and a line that still has room stays slightly ragged.
+
+### Added
+- **Font menu** in the reading bar and in Settings > Novel: the bundled
+  RIDIBatang serif, the system sans, the reading fonts installed on this PC
+  (Batang, Malgun Gothic, Nanum Myeongjo, Noto Serif/Sans KR and JP, Yu Mincho,
+  MaruBuri, Pretendard and more, each shown by its own name), and
+  "Other font file…".
+
 ## [0.3.3] - 2026-12-07
 
 ### Fixed

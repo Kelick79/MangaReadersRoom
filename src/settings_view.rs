@@ -13,7 +13,7 @@ use manga_readers_room::i18n::{self, t, tf};
 use manga_readers_room::layout::ViewMode;
 use manga_readers_room::settings::{
     Backdrop, ClickZones, DEFAULT_HIGH_QUALITY, DEFAULT_SHARPEN, Fit, NextVolume, Resume, Startup,
-    Store, TextFont, TextTheme, UiTheme, ViewPrefs, WheelMode,
+    Store, TextTheme, UiTheme, ViewPrefs, WheelMode,
 };
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -439,14 +439,7 @@ fn novel_tab(ui: &mut egui::Ui, st: &mut SettingsUi, store: &mut Store) {
         );
     });
     ui_kit::row(ui, t("set.novel.font"), None, |ui| {
-        ui_kit::segmented(
-            ui,
-            &mut s.font,
-            &[
-                (TextFont::Serif, t("txt.serif")),
-                (TextFont::Sans, t("txt.sans")),
-            ],
-        );
+        crate::text_view::font_picker(ui, s, 220.0);
     });
     for (label, val, range, step) in [
         (t("txt.size"), &mut s.size, 12.0..=40.0, 1.0),
@@ -465,9 +458,10 @@ fn novel_tab(ui: &mut egui::Ui, st: &mut SettingsUi, store: &mut Store) {
     sw(ui, t("txt.indent"), None, &mut s.indent);
     if reset_button(ui, st, Tab::Novel, t("set.reset.novel_tip")) {
         // keep a font file the user picked; it is not a "taste" setting
-        let font = s.custom_font.take();
+        let (font, index) = (s.custom_font.take(), s.custom_font_index);
         *s = Default::default();
         s.custom_font = font;
+        s.custom_font_index = index;
     }
 }
 
