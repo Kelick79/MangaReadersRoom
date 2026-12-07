@@ -1842,7 +1842,8 @@ impl eframe::App for App {
 
 fn backdrop_color(b: Backdrop, dark: bool) -> Color32 {
     match b {
-        Backdrop::Theme if dark => Color32::from_rgb(14, 14, 20),
+        // near-neutral, so black-and-white scans get no colour cast
+        Backdrop::Theme if dark => Color32::from_rgb(14, 14, 15),
         Backdrop::Theme | Backdrop::Paper => Color32::from_rgb(236, 229, 214),
         Backdrop::Black => Color32::BLACK,
         Backdrop::Gray => Color32::from_gray(58),

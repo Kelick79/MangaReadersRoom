@@ -12,6 +12,18 @@ version adds features and a patch version polishes them.
 Planned next: PDF support (0.3), reading history and bookmarks (0.4),
 automatic two-page pairing suggestions (0.5).
 
+## [0.2.2] - 2026-12-07
+
+A quieter night look. No new features, no changes to your data.
+
+### Changed
+- **Night theme** is now a soft graphite instead of deep indigo. Panels,
+  lines and captions lost their purple tint; the cream text stays warm.
+- The page backdrop at night is near-neutral, so black-and-white scans
+  no longer pick up a blue-violet cast around the page.
+- The red accent is a step quieter in both themes, so switches and the
+  selected item read as a mark rather than an alarm.
+
 ## [0.2.1] - 2026-12-05
 
 A tidier, calmer screen. No new reading features, no changes to your data.
@@ -80,7 +92,7 @@ First preview.
   your own font file, chapter detection with a table of contents.
 - **Library home**: covers on a bookshelf, continue reading, series
   grouped with volume counts, filters and search. Follows Windows
-  light / dark, or pick Night (indigo) or Day (paper and wood).
+  light / dark, or pick Night (graphite) or Day (paper and wood).
 - Interface in 10 languages, following your Windows language.
 - **Clean install**: per-user installer without admin rights, nothing
   extra to install (no VC++ runtime, WebView2 or .NET). Registers under

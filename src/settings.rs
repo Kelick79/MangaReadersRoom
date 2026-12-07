@@ -174,7 +174,7 @@ pub enum UiTheme {
     /// Follow Windows' light/dark setting.
     #[default]
     System,
-    /// "Night library": deep indigo.
+    /// "Night library": graphite.
     Night,
     /// "Day library": warm paper and wood.
     Day,

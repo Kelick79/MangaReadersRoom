@@ -36,7 +36,7 @@ is saved on every page. Nothing extra to install, nothing left behind.
   font, size, line spacing, margins, chapters and table of contents.
 - **Library home**: cover bookshelf, continue reading, series with volume
   counts, filters (reading, finished, comics, novels) and search. Follows
-  Windows light / dark, or pick Night (indigo) or Day (paper and wood).
+  Windows light / dark, or pick Night (graphite) or Day (paper and wood).
 - **Calm screen**: reading bars stay hidden until you move the mouse to the
   top or bottom edge (Tab pins them). Right-click a page for the view menu.
 

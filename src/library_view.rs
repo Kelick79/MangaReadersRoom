@@ -41,18 +41,22 @@ pub struct Look {
 pub fn look(dark: bool) -> Look {
     if dark {
         Look {
-            bg: Color32::from_rgb(0x17, 0x16, 0x1F),
-            panel: Color32::from_rgb(0x1F, 0x1D, 0x2A),
-            panel2: Color32::from_rgb(0x2A, 0x26, 0x3A),
-            ink: Color32::from_rgb(0xEF, 0xE8, 0xDA),
-            dim: Color32::from_rgb(0x9A, 0x93, 0xA8),
-            line: Color32::from_rgb(0x34, 0x30, 0x4A),
-            accent: Color32::from_rgb(0xF0, 0x54, 0x5C),
-            shelf: Color32::from_rgb(0x3A, 0x2F, 0x2A),
-            card: Color32::from_rgb(0x25, 0x22, 0x34),
-            track: Color32::from_rgb(0x3A, 0x35, 0x50),
-            raised: Color32::from_rgb(0x34, 0x30, 0x44),
-            glass: Color32::from_rgba_unmultiplied(0x1C, 0x1B, 0x25, 246),
+            // Graphite with only a whisper of cool tint (blue leads red by 2-3 steps, was
+            // 8-11): the indigo read as purple. Cream ink keeps it warm, not clinical.
+            bg: Color32::from_rgb(0x15, 0x15, 0x18),
+            panel: Color32::from_rgb(0x1B, 0x1B, 0x1E),
+            panel2: Color32::from_rgb(0x25, 0x25, 0x29),
+            ink: Color32::from_rgb(0xEC, 0xE6, 0xDA),
+            // neutral grey, 6.1:1 on the panel (the old lavender #9A93A8 tinted every caption)
+            dim: Color32::from_rgb(0x9C, 0x9A, 0x96),
+            line: Color32::from_rgb(0x30, 0x30, 0x35),
+            // the ribbon red, a step quieter so it reads as a mark, not an alarm
+            accent: Color32::from_rgb(0xD9, 0x5F, 0x5F),
+            shelf: Color32::from_rgb(0x36, 0x2E, 0x29),
+            card: Color32::from_rgb(0x20, 0x20, 0x24),
+            track: Color32::from_rgb(0x37, 0x37, 0x3D),
+            raised: Color32::from_rgb(0x2F, 0x2F, 0x34),
+            glass: Color32::from_rgba_unmultiplied(0x1A, 0x1A, 0x1D, 246),
         }
     } else {
         Look {
@@ -63,8 +67,8 @@ pub fn look(dark: bool) -> Look {
             // 4.7:1 on the panel (the old #8A7D6C was 3.2:1, too faint for small text)
             dim: Color32::from_rgb(0x6E, 0x62, 0x52),
             line: Color32::from_rgb(0xD8, 0xCC, 0xB6),
-            // white text on it: 5.3:1
-            accent: Color32::from_rgb(0xC2, 0x3B, 0x44),
+            // white text on it: 5.4:1; a little less saturated, to match the night red
+            accent: Color32::from_rgb(0xB4, 0x44, 0x48),
             shelf: Color32::from_rgb(0x9A, 0x72, 0x4C),
             card: Color32::from_rgb(0xFA, 0xF6, 0xEE),
             track: Color32::from_rgb(0xDD, 0xD2, 0xBF),
