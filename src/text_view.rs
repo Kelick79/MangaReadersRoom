@@ -63,6 +63,10 @@ pub struct TextBook {
     pub show_toc: bool,
     /// Page starts we came from, so "back" returns exactly where "forward" left.
     history: Vec<Pos>,
+    /// egui rebuilds its glyph atlas when the text options change (light and dark
+    /// visuals use different ones) or when the atlas fills up. Galleys we keep across
+    /// frames then point at glyphs that are gone, and the page draws blank or garbled.
+    atlas: Option<(egui::epaint::text::TextOptions, f32)>,
 }
 
 impl TextBook {
@@ -80,7 +84,21 @@ impl TextBook {
             pending: 0,
             show_toc: false,
             history: Vec::new(),
+            atlas: None,
         })
+    }
+
+    /// The paragraph before `p`, skipping blank ones, is a chapter heading.
+    fn heading_above(&self, p: usize) -> bool {
+        (0..p)
+            .rev()
+            .find(|&i| !self.doc.paras[i].is_empty())
+            .is_some_and(|i| self.doc.is_chapter(i))
+    }
+
+    /// Forget laid-out paragraphs (their glyphs may no longer exist).
+    pub fn clear_cache(&mut self) {
+        self.cache.clear();
     }
 
     pub fn title(&self) -> String {
@@ -332,7 +350,8 @@ impl TextBook {
                 continue;
             }
             // Chapters start on a fresh column, like a printed book.
-            if y > 0.0 && byte == 0 && self.doc.is_chapter(p) {
+            // ...unless a heading sits right above (a part title over a chapter title).
+            if y > 0.0 && byte == 0 && self.doc.is_chapter(p) && !self.heading_above(p) {
                 return (items, Some((p, 0)));
             }
             let mut r = r0;
@@ -401,7 +420,7 @@ impl TextBook {
                     r -= 1;
                     byte = starts[r];
                 }
-                if y > 0.0 && byte == 0 && self.doc.is_chapter(p) {
+                if y > 0.0 && byte == 0 && self.doc.is_chapter(p) && !self.heading_above(p) {
                     cur = (p, 0);
                     break 'col;
                 }
@@ -451,6 +470,16 @@ pub fn draw(ui: &mut egui::Ui, book: &mut TextBook, s: &TextStyle) -> bool {
         line,
         gap: (line * s.para_gap).round(),
     };
+    // what the atlas was actually built with (the style may already have moved on)
+    let (opts, fill) = ui
+        .ctx()
+        .fonts(|f| (*f.options(), f.font_atlas_fill_ratio()));
+    if let Some((o, f)) = book.atlas
+        && (o != opts || fill < f)
+    {
+        // the atlas was rebuilt since last frame: every cached galley is stale
+        book.cache.clear();
+    }
     let key = (col_w.to_bits(), style_hash(s, pal.fg));
     if book.cache_key != Some(key) {
         book.cache.clear();
@@ -545,6 +574,7 @@ pub fn draw(ui: &mut egui::Ui, book: &mut TextBook, s: &TextStyle) -> bool {
         pal.dim,
     );
 
+    book.atlas = Some(ui.ctx().fonts(|f| (*f.options(), f.font_atlas_fill_ratio())));
     book.pos != before
 }
 

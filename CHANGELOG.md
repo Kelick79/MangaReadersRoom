@@ -12,6 +12,24 @@ version adds features and a patch version polishes them.
 Planned next: PDF support (0.3), reading history and bookmarks (0.4),
 automatic two-page pairing suggestions (0.5).
 
+## [0.2.3] - 2026-12-07
+
+Fixes for text novels, and a one-page / two-page switch.
+
+### Added
+- **Single / Two pages** switch in the novel reading bar, next to the font
+  choice. It is remembered like the other text settings. Two pages still
+  needs a wide window.
+
+### Fixed
+- Switching the paper colour (for example from Dark to Paper) or the font
+  could leave the page blank or show garbled glyphs until something else
+  changed. Text now redraws correctly after every paper, font or size change.
+- A table of contents at the top of a TXT file ("차례" followed by a list of
+  chapter names) is no longer read as real chapters, so the opening pages
+  no longer show one empty chapter title per page.
+- A part heading directly above a chapter heading stays on the same page.
+
 ## [0.2.2] - 2026-12-07
 
 A quieter night look. No new features, no changes to your data.

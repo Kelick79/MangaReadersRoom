@@ -912,6 +912,12 @@ impl App {
                 ui_kit::bar_divider(ui);
                 ui_kit::segmented(
                     ui,
+                    &mut st.two_page,
+                    &[(false, t("view.single")), (true, t("view.double"))],
+                );
+                ui.add_space(6.0);
+                ui_kit::segmented(
+                    ui,
                     &mut st.font,
                     &[
                         (TextFont::Serif, t("txt.serif")),
@@ -1025,6 +1031,9 @@ impl App {
         if self.font_for.as_ref() != Some(&want) {
             self.font_name = text_view::install_font(&ctx, &st);
             self.font_for = Some(want);
+            if let Some(t) = &mut self.text {
+                t.clear_cache();
+            }
             // The new font family only exists from the next pass on.
             ui.painter()
                 .rect_filled(ui.max_rect(), 0.0, text_view::palette(st.theme).bg);

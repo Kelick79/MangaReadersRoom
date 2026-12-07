@@ -71,15 +71,7 @@ impl TextDoc {
             starts.push(acc);
             acc += p.len() + 1;
         }
-        let chapters = paras
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| is_chapter_title(p))
-            .map(|(i, p)| Chapter {
-                para: i,
-                title: p.trim().to_string(),
-            })
-            .collect();
+        let chapters = find_chapters(&paras);
         Self {
             encoding,
             paras,
@@ -138,6 +130,38 @@ fn strip_number(s: &str) -> Option<&str> {
 
 /// Heuristic: short line that looks like "제3장 …", "12화", "第一章", "프롤로그",
 /// "Chapter 4", "外伝" …
+/// Chapter headings, minus a table of contents: three or more heading-like lines in a
+/// row with no text between them are a list of chapters ("차례"), not the chapters.
+fn find_chapters(paras: &[String]) -> Vec<Chapter> {
+    let heads: Vec<usize> = paras
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| is_chapter_title(p))
+        .map(|(i, _)| i)
+        .collect();
+    let mut keep = vec![true; heads.len()];
+    let mut i = 0;
+    while i < heads.len() {
+        let mut j = i;
+        while j + 1 < heads.len() && heads[j + 1] == heads[j] + 1 {
+            j += 1;
+        }
+        if j - i + 1 >= 3 {
+            keep[i..=j].iter_mut().for_each(|k| *k = false);
+        }
+        i = j + 1;
+    }
+    heads
+        .into_iter()
+        .zip(keep)
+        .filter(|(_, k)| *k)
+        .map(|(i, _)| Chapter {
+            para: i,
+            title: paras[i].trim().to_string(),
+        })
+        .collect()
+}
+
 pub fn is_chapter_title(line: &str) -> bool {
     let s = line.trim();
     let s = s
@@ -281,5 +305,18 @@ mod tests {
         assert_eq!(d.chapters.len(), 2);
         assert_eq!(d.chapter_at(2).unwrap().title, "제1장");
         assert!(d.chapter_at(0).is_none());
+    }
+
+    #[test]
+    fn table_of_contents_is_not_chapters() {
+        let d = TextDoc::from_text(
+            "차례\n제 1장 시작\n제 2장 여행\n제 3장 귀환\n\n책 제목 - 상\n제 1장 시작\n본문\n제 2장 여행\n본문",
+            "UTF-8",
+        );
+        let titles: Vec<usize> = d.chapters.iter().map(|c| c.para).collect();
+        assert_eq!(titles, vec![6, 8]);
+        // a part heading right above a chapter heading still counts as both
+        let d = TextDoc::from_text("제1부\n제1장\n본문\n제2장\n본문", "UTF-8");
+        assert_eq!(d.chapters.len(), 3);
     }
 }
