@@ -24,9 +24,11 @@ A more book-like novel page, and firmer lines in shrunk manga pages.
 - **Paper presets refined.** Sepia is lighter and less yellow with a deep
   brown ink (contrast 9.2:1, was 7.2:1); Dark matches the graphite theme with
   warm grey text; Black uses a softer warm grey that doesn't glare.
-- **Better reading fonts when you have them.** If RIDIBatang, KoPubWorld
-  Batang, Noto Serif KR or Nanum Myeongjo is installed (Sans: Pretendard,
-  Noto Sans KR, Nanum Barun Gothic), it is used before the Windows default.
+- **RIDIBatang is now the novel serif**, included with the app (about
+  1.4 MB). It was drawn by RIDI for long reading on screens and e-ink, and
+  replaces Windows' old Batang. Licensed under the SIL Open Font License
+  1.1; the licence is installed next to the font. Sans uses Pretendard,
+  Noto Sans KR or Nanum Barun Gothic when installed, before Malgun Gothic.
 - **Manga line weight.** When a page is shrunk a lot (about 1.6x or more),
   thin ink lines are deepened slightly so they don't fade to grey. White stays
   white, black stays black, and colour areas are left alone. No setting.

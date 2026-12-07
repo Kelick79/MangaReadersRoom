@@ -15,6 +15,7 @@ Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory "$stage\Assets" | Out-Null
 Copy-Item "$root\target\release\mrr.exe" "$stage\MangaReadersRoom.exe"
 Copy-Item "$root\target\release\pdfium.dll", "$root\target\release\pdfium-licenses.txt" "$stage\"
+Copy-Item "$root\target\release\fonts" "$stage\fonts" -Recurse
 Copy-Item "$PSScriptRoot\Assets\*" "$stage\Assets\"
 (Get-Content "$PSScriptRoot\AppxManifest.xml" -Raw) `
   -replace '\$IDENTITY_NAME\$', $IdentityName `

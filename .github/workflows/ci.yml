@@ -34,6 +34,9 @@ jobs:
       - name: Fetch pdfium.dll
         shell: pwsh
         run: pwsh packaging/fetch-pdfium.ps1 -Dest target\release
+      - name: Fetch the RIDIBatang reading font
+        shell: pwsh
+        run: pwsh packaging/fetch-font.ps1 -Dest target\release
       - name: Check the exe and pdfium.dll have no VC++ runtime dependency
         shell: pwsh
         run: |
@@ -49,6 +52,7 @@ jobs:
           New-Item -ItemType Directory dist | Out-Null
           Copy-Item target\release\mrr.exe dist\MangaReadersRoom.exe
           Copy-Item target\release\pdfium.dll, target\release\pdfium-licenses.txt dist\
+          Copy-Item target\release\fonts dist\fonts -Recurse
           "Delete this file to store settings in %APPDATA% instead of next to the exe." | Out-File dist\portable.txt
           Get-Item dist\MangaReadersRoom.exe | Select-Object Name, Length
           $ver = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value

@@ -162,6 +162,8 @@ Source: "..\icons\text.ico"; DestDir: "{app}\icons"; Flags: ignoreversion
 ; packaging/fetch-pdfium.ps1). Loaded only when such a page is opened.
 Source: "..\..\target\release\pdfium.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\target\release\pdfium-licenses.txt"; DestDir: "{app}"; Flags: ignoreversion
+; RIDIBatang, the default serif for novels (OFL 1.1; fetched by CI, see packaging/fetch-font.ps1)
+Source: "..\..\target\release\fonts\*"; DestDir: "{app}\fonts"; Flags: ignoreversion
 
 [InstallDelete]
 ; shortcuts from versions before 0.2.4, named without spaces

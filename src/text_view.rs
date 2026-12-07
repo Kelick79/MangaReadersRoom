@@ -277,6 +277,18 @@ fn candidates(font: TextFont) -> Vec<(PathBuf, u32)> {
         ],
     };
     let mut out = Vec::new();
+    // RIDIBatang ships next to the exe (fonts\RIDIBatang.otf, OFL); a source build without
+    // it falls through to the faces below.
+    if font == TextFont::Serif
+        && let Some(p) = std::env::current_exe()
+            .ok()
+            .and_then(|e| e.parent().map(|d| d.join("fonts").join("RIDIBatang.otf")))
+            .filter(|p| p.exists())
+    {
+        out.push((p, 0));
+        out.extend(system.iter().map(|(p, i)| (PathBuf::from(p), *i)));
+        return out;
+    }
     // at most one of the optional faces: the rest of the chain is for missing glyphs
     if let Some(p) = installed
         .iter()

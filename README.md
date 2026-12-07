@@ -127,3 +127,9 @@ Microsoft Store packaging is described in [docs/STORE.md](docs/STORE.md).
 - [docs/DESCRIPTION.md](docs/DESCRIPTION.md): tagline, short and long
   description and feature bullets for README, releases and the Store.
   Update both with every release.
+
+## Credits
+
+- Novels are set in **RIDIBatang** (리디바탕) by RIDI Corporation,
+  <https://ridicorp.com/ridibatang/>, under the SIL Open Font License 1.1.
+- PDF pages that are not plain scans are rendered by **pdfium**.
