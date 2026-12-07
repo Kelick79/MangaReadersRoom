@@ -53,6 +53,8 @@ pub struct Query {
     pub format: Format,
     pub sort: Sort,
     pub search: String,
+    /// Only books and series rated at least this many stars (0 = all).
+    pub min_rating: u8,
     /// The stack being browsed (drilled into), by group.
     pub series: Option<String>,
 }
@@ -64,6 +66,7 @@ impl Default for Query {
             format: Format::Any,
             sort: Sort::Recent,
             search: String::new(),
+            min_rating: 0,
             series: None,
         }
     }
@@ -315,7 +318,7 @@ pub fn page(store: &Store, idx: &Index, q: &Query) -> Page {
         .filter(|&i| on_shelf(i) && format_ok(i) && text_ok(i))
         .collect();
 
-    if needle.is_empty() && matches!(q.shelf, Shelf::All | Shelf::Reading) {
+    if needle.is_empty() && q.min_rating == 0 && matches!(q.shelf, Shelf::All | Shelf::Reading) {
         let mut reading: Vec<usize> = list
             .iter()
             .copied()
@@ -388,6 +391,12 @@ pub fn page(store: &Store, idx: &Index, q: &Query) -> Page {
             None => e[it.books[0]].rating as u32 * 10,
         }
     };
+    if q.min_rating > 0 {
+        let min = q.min_rating as u32 * 10;
+        // a series counts by its own rating, else the average of its rated volumes;
+        // a book alone by its own
+        items.retain(|it| rating(it) >= min);
+    }
     match q.sort {
         Sort::Recent => items.sort_by_cached_key(|it| {
             let last = it.books.iter().map(|&i| st[i].last).max().unwrap_or(0);
@@ -703,6 +712,31 @@ mod tests {
             },
         );
         assert_eq!(hidden.items.len(), 1);
+    }
+
+    #[test]
+    fn minimum_rating_filters_books_and_series() {
+        let mut s = store(&["/m/A/A 1.zip", "/m/A/A 2.zip", "/m/B.zip", "/m/C.zip"]);
+        s.entries[0].rating = 5; // series A averages 5 until it has its own rating
+        s.entries[2].rating = 3;
+        s.touch();
+        let idx = Index::build(&s);
+        let q = |min| Query {
+            min_rating: min,
+            ..Default::default()
+        };
+        assert_eq!(page(&s, &idx, &q(0)).items.len(), 3);
+        assert_eq!(page(&s, &idx, &q(3)).items.len(), 2);
+        assert_eq!(page(&s, &idx, &q(4)).items.len(), 1);
+        let g = s.entries[0].group.clone();
+        s.series_ratings.insert(g, 2);
+        s.touch();
+        let idx = Index::build(&s);
+        assert_eq!(
+            page(&s, &idx, &q(4)).items.len(),
+            0,
+            "own series rating wins"
+        );
     }
 
     #[test]

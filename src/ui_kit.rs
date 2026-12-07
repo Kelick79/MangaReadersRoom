@@ -107,6 +107,27 @@ pub fn icon_button(ui: &mut Ui, glyph: &str, tip: &str) -> egui::Response {
     resp.on_hover_text(tip)
 }
 
+/// [`icon_button`] for a line icon from [`crate::icons`].
+pub fn vector_button(ui: &mut Ui, icon: &[crate::icons::Stroke], tip: &str) -> egui::Response {
+    let p = pal(ui);
+    let (r, resp) = ui.allocate_exact_size(Vec2::splat(CONTROL_H), Sense::click());
+    if resp.hovered() {
+        ui.painter().rect_filled(r, CornerRadius::same(8), p.panel2);
+    }
+    let c = if resp.hovered() {
+        p.ink
+    } else {
+        p.ink.gamma_multiply(0.8)
+    };
+    paint_icon(
+        ui.painter(),
+        icon,
+        Rect::from_center_size(r.center(), Vec2::splat(17.0)),
+        c,
+    );
+    resp.on_hover_text(tip)
+}
+
 /// A text button without a box until hovered.
 pub fn ghost_button(ui: &mut Ui, text: &str) -> egui::Response {
     let p = pal(ui);
@@ -238,4 +259,23 @@ pub fn three_zones(
         Rect::from_min_size(full.min, Vec2::new(full.width(), h)),
         Sense::hover(),
     );
+}
+
+/// Draw a line icon from [`crate::icons`] centred in `rect` (drawn in a 24-unit box).
+pub fn paint_icon(p: &egui::Painter, icon: &[crate::icons::Stroke], rect: Rect, color: Color32) {
+    let s = rect.width().min(rect.height()) / 24.0;
+    let o = rect.center() - egui::vec2(12.0, 12.0) * s;
+    // Lucide is drawn at 2 units on 24; a touch lighter reads better at sidebar sizes.
+    let stroke = egui::Stroke::new((1.75 * s).max(1.1), color);
+    for (pts, closed) in icon {
+        let pts: Vec<egui::Pos2> = pts
+            .iter()
+            .map(|[x, y]| o + egui::vec2(*x, *y) * s)
+            .collect();
+        if *closed {
+            p.add(egui::Shape::closed_line(pts, stroke));
+        } else {
+            p.add(egui::Shape::line(pts, stroke));
+        }
+    }
 }

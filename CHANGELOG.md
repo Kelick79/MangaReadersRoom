@@ -12,6 +12,35 @@ version adds features and a patch version polishes them.
 Planned next: book information (titles, authors, genres) from public
 sources with optional AI help, automatic two-page pairing suggestions.
 
+## [0.3.5] - 2026-12-07
+
+Webtoons scroll, the library gets icons, and books without a cover look like books.
+
+### Added
+- **Browse by rating.** A rating filter next to the sort menu shows only
+  books and series rated ★5, ★4 and up, and so on, on any shelf. A series
+  counts by its own rating, or by the average of its rated volumes until it
+  has one. Combine it with "Rating" sort to see your favourites first.
+- **Webtoons scroll.** A book whose pages are mostly very tall strips (more
+  than 2.5 times taller than wide) opens in the new **Scroll** view: one
+  continuous column, no page gaps, no spreads. Arrow keys, Space and the
+  wheel move down the strip; the end of the last strip leads to the next
+  volume as usual. Single, Two pages and Scroll sit side by side in the view
+  switch, and your choice is remembered for the series like any other.
+
+### Changed
+- **Icons in the library sidebar.** Every shelf and list has its own line
+  icon, folders show open and closed folder icons, and the folder tree and
+  section headers use clean chevrons. The chosen row's icon takes the accent
+  colour; everything else stays quiet. Search, rescan and settings in the top
+  bar use the same icon set. The icons are a few Lucide icons (ISC licence)
+  drawn as vectors: no icon font is added to the app.
+- **Books without a cover picture look like hardbacks.** Text novels and
+  books whose cover can't be read get a bookcloth cover: a deep cloth colour
+  chosen per series (so volumes match), the title in gilt serif type
+  (RIDIBatang), a double gilt rule, the volume number, and NOVEL, PDF or
+  COMIC at the foot.
+
 ## [0.3.4] - 2026-12-07
 
 Adding PDFs no longer freezes the window.
