@@ -211,6 +211,8 @@ pub struct TextStyle {
     pub font: TextFont,
     /// A user-chosen .ttf/.otf/.ttc that overrides `font`.
     pub custom_font: Option<std::path::PathBuf>,
+    /// Face inside `custom_font` when it is a collection (.ttc).
+    pub custom_font_index: u32,
     pub size: f32,
     /// Line height as a multiple of the font size.
     pub line_height: f32,
@@ -231,6 +233,7 @@ impl Default for TextStyle {
             theme: TextTheme::Paper,
             font: TextFont::Serif,
             custom_font: None,
+            custom_font_index: 0,
             size: 19.0,
             line_height: 1.8,
             para_gap: 0.35,

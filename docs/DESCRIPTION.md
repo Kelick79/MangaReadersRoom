@@ -8,7 +8,7 @@ release adds or changes something a reader would notice.
   internal id: exe, data folder, repository, Store identity)
 - **Publisher / author:** Kelick - Directed by Human
 - **Category (Store):** Books & reference
-- **Last updated for:** v0.3.5
+- **Last updated for:** v0.3.6
 
 ## Tagline (max 80 characters)
 
@@ -47,7 +47,8 @@ filter, with brightness, contrast and gamma when a scan needs help.
 **Novels too.** Text files open as a two-page book with automatic encoding
 detection (including Korean and Japanese legacy encodings), chapters, a
 table of contents and four reading themes, set in RIDIBatang, a serif drawn
-for long reading on screens, with book-style justification.
+for long reading on screens, or any reading font on your PC, with
+book-style justification.
 
 **A cozy library that stays tidy.** Your books sit on a shelf with their
 covers, grouped into series by folder and file name, with a "continue

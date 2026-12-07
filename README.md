@@ -15,7 +15,7 @@ is saved on every page. Nothing extra to install, nothing left behind.
 - [Feature tour with screenshots](docs/index.html): open it in a browser, or
   serve the `docs/` folder with GitHub Pages
 
-## Features (v0.3.5)
+## Features (v0.3.6)
 
 - **Japanese manga mode**: right-to-left, two-page spreads, cover alone.
   Wide pages are shown alone automatically; one key fixes pairs that are
@@ -42,8 +42,9 @@ is saved on every page. Nothing extra to install, nothing left behind.
   exe and loads only when needed. PDFs with real text count as text books in
   the library.
 - **Text novels (.txt)**: encoding detection (UTF-8, UTF-16, CP949,
-  Shift-JIS), two-page book layout, four themes, serif / sans or your own
-  font, size, line spacing, margins, chapters and table of contents.
+  Shift-JIS), two-page book layout, four themes, a font menu (bundled
+  RIDIBatang, installed reading fonts such as Batang, Malgun Gothic, Nanum or
+  Noto, or any font file), size, line spacing, margins, chapters and table of contents.
 - **Library home**: cover bookshelf, continue reading, series grouped by
   folder and file name, shelves (reading, unread, finished, hidden, read
   next, bookmarks, recently added, new volumes, needs tidying), a folder
