@@ -60,8 +60,8 @@ fn justify_sections(
     size: f32,
     indent: f32,
     format: &TextFormat,
-// Also returns how wide the widest line-ending space is: egui keeps a line only when its
-// trailing space fits too, so the second layout pass needs that much more room.
+    // Also returns how wide the widest line-ending space is: egui keeps a line only when its
+    // trailing space fits too, so the second layout pass needs that much more room.
 ) -> (Vec<LayoutSection>, f32) {
     let mut trailing = 0.0f32;
     let offs: Vec<usize> = text
@@ -88,7 +88,11 @@ fn justify_sections(
         let first_ink = glyphs.iter().position(|q| !q.chr.is_whitespace());
         let last_ink = glyphs.iter().rposition(|q| !q.chr.is_whitespace());
         let (Some(f), Some(l)) = (first_ink, last_ink) else {
-            push(offs[c.min(offs.len() - 1)], offs[(c + n).min(offs.len() - 1)], 0.0);
+            push(
+                offs[c.min(offs.len() - 1)],
+                offs[(c + n).min(offs.len() - 1)],
+                0.0,
+            );
             c += n;
             continue;
         };

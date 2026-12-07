@@ -540,6 +540,9 @@ pub struct LibraryView {
     merge: Option<MergeDialog>,
     ui_state: LibraryUi,
     ui_loaded: bool,
+    /// A folder opened from Explorer: once its books are on the shelf, open the series
+    /// if they form just one.
+    focus: Option<PathBuf>,
 }
 
 impl LibraryView {
@@ -555,11 +558,21 @@ impl LibraryView {
             merge: None,
             ui_state: LibraryUi::default(),
             ui_loaded: false,
+            focus: None,
         }
+    }
+
+    /// Show the books under a folder (opened from Explorer or dropped on the window).
+    pub fn focus_folder(&mut self, folder: &Path) {
+        self.go(Shelf::Folder(folder.to_path_buf()));
+        self.q.search.clear();
+        self.q.format = Format::Any;
+        self.focus = Some(folder.to_path_buf());
     }
 
     /// Go to a shelf (from the sidebar): leaves any series and clears the selection.
     fn go(&mut self, shelf: Shelf) {
+        self.focus = None;
         self.q.shelf = shelf;
         self.q.series = None;
         self.selected.clear();
@@ -582,6 +595,16 @@ impl LibraryView {
         if self.page_key.as_ref() != Some(&key) {
             self.page = shelf::page(store, &self.index, &self.q);
             self.page_key = Some(key);
+            // a folder that holds one series opens it, as soon as its books are known
+            if self.focus.is_some() && !self.page.items.is_empty() {
+                self.focus = None;
+                if let [only] = self.page.items.as_slice()
+                    && only.group.is_some()
+                {
+                    self.q.series = only.group.clone();
+                    self.refresh(store);
+                }
+            }
         }
     }
 
