@@ -209,7 +209,8 @@ pub fn paint_page(
             if f.high_quality { 1.0 } else { 0.0 },
         ],
         p1: [f.sharpen, f.brightness, f.contrast, f.gamma.max(0.1)],
-        p2: [0.0; 4],
+        // y: total shrink factor, for keeping line weight when a page is shrunk a lot
+        p2: [0.0, ratio, 0.0, 0.0],
     };
     painter.add(egui_wgpu::Callback::new_paint_callback(
         rect,

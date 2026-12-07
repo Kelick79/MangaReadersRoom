@@ -29,22 +29,113 @@ pub fn palette(t: TextTheme) -> Palette {
             fg: Color32::from_rgb(0x2B, 0x2A, 0x28),
             dim: Color32::from_rgb(0xA8, 0xA2, 0x96),
         },
+        // Lighter, less yellow paper with a deep brown ink (9.2:1, was 7.2:1), in the
+        // family of the Kindle and Apple Books sepia pages.
         TextTheme::Sepia => Palette {
-            bg: Color32::from_rgb(0xF2, 0xE6, 0xCE),
-            fg: Color32::from_rgb(0x5B, 0x46, 0x36),
-            dim: Color32::from_rgb(0xAE, 0x96, 0x78),
+            bg: Color32::from_rgb(0xF5, 0xEC, 0xD9),
+            fg: Color32::from_rgb(0x4A, 0x3B, 0x2C),
+            dim: Color32::from_rgb(0xA8, 0x93, 0x76),
         },
+        // The app's graphite night with warm grey ink, never pure white on black.
         TextTheme::Dark => Palette {
-            bg: Color32::from_rgb(0x1F, 0x20, 0x23),
-            fg: Color32::from_rgb(0xCF, 0xCB, 0xC2),
-            dim: Color32::from_rgb(0x6E, 0x6B, 0x66),
+            bg: Color32::from_rgb(0x1C, 0x1C, 0x1F),
+            fg: Color32::from_rgb(0xD2, 0xCD, 0xC3),
+            dim: Color32::from_rgb(0x76, 0x72, 0x6B),
         },
+        // OLED black with a dimmed warm grey (9.5:1) so it doesn't glare in the dark.
         TextTheme::Black => Palette {
             bg: Color32::BLACK,
-            fg: Color32::from_rgb(0xA9, 0xA9, 0xA9),
-            dim: Color32::from_rgb(0x55, 0x55, 0x55),
+            fg: Color32::from_rgb(0xB3, 0xAE, 0xA5),
+            dim: Color32::from_rgb(0x5E, 0x5B, 0x56),
         },
     }
+}
+
+/// Sections for a justified paragraph laid out unjustified as `g`: inner word spaces of
+/// every line but the last get the line's slack as extra letter spacing.
+fn justify_sections(
+    g: &Galley,
+    text: &str,
+    width: f32,
+    size: f32,
+    indent: f32,
+    format: &TextFormat,
+// Also returns how wide the widest line-ending space is: egui keeps a line only when its
+// trailing space fits too, so the second layout pass needs that much more room.
+) -> (Vec<LayoutSection>, f32) {
+    let mut trailing = 0.0f32;
+    let offs: Vec<usize> = text
+        .char_indices()
+        .map(|(b, _)| b)
+        .chain(std::iter::once(text.len()))
+        .collect();
+    // (byte start, byte end, extra spacing after each glyph)
+    let mut spans: Vec<(usize, usize, f32)> = Vec::new();
+    let mut push = |a: usize, b: usize, e: f32| {
+        if a >= b {
+            return;
+        }
+        match spans.last_mut() {
+            Some(last) if last.1 == a && (last.2 - e).abs() < 1e-3 => last.1 = b,
+            _ => spans.push((a, b, e)),
+        }
+    };
+    let mut c = 0usize;
+    let last = g.rows.len() - 1;
+    for (ri, placed) in g.rows.iter().enumerate() {
+        let glyphs = &placed.row.glyphs;
+        let n = placed.char_count_including_newline().0;
+        let first_ink = glyphs.iter().position(|q| !q.chr.is_whitespace());
+        let last_ink = glyphs.iter().rposition(|q| !q.chr.is_whitespace());
+        let (Some(f), Some(l)) = (first_ink, last_ink) else {
+            push(offs[c.min(offs.len() - 1)], offs[(c + n).min(offs.len() - 1)], 0.0);
+            c += n;
+            continue;
+        };
+        let used = placed.pos.x + glyphs[l].logical_rect().max.x;
+        if let Some(q) = glyphs.last() {
+            trailing = trailing.max(q.logical_rect().max.x - glyphs[l].logical_rect().max.x);
+        }
+        let slack = width - used;
+        let spaces = glyphs[f..=l].iter().filter(|q| q.chr == ' ').count();
+        let byte = |k: usize| offs[(c + k).min(offs.len() - 1)];
+        if ri == last || slack <= 0.5 {
+            push(byte(0), byte(n), 0.0);
+        } else if spaces > 0 {
+            let e = slack / spaces as f32;
+            // a nearly empty line would turn into a few words with huge gaps: leave it ragged
+            let e = if e > size * 2.5 { 0.0 } else { e };
+            for k in 0..n {
+                let inner = k > f && k < l && glyphs.get(k).is_some_and(|q| q.chr == ' ');
+                push(byte(k), byte(k + 1), if inner { e } else { 0.0 });
+            }
+        } else if l > f {
+            let e = (slack / (l - f) as f32).min(size * 0.5);
+            push(byte(0), byte(l), e);
+            push(byte(l), byte(n), 0.0);
+        } else {
+            push(byte(0), byte(n), 0.0);
+        }
+        c += n;
+    }
+    if spans.is_empty() || spans.last().unwrap().1 < text.len() {
+        let a = spans.last().map_or(0, |s| s.1);
+        spans.push((a, text.len(), 0.0));
+    }
+    let sections = spans
+        .into_iter()
+        .enumerate()
+        .map(|(i, (a, b, e))| LayoutSection {
+            leading_space: if i == 0 { indent } else { 0.0 },
+            byte_range: egui::text::ByteIndex(a)..egui::text::ByteIndex(b),
+            format: TextFormat {
+                extra_letter_spacing: e,
+                ..format.clone()
+            },
+            wrap_indent: 0.0,
+        })
+        .collect();
+    (sections, trailing)
 }
 
 /// Position: (paragraph, byte offset inside it), always at a row start when produced here.
@@ -143,8 +234,31 @@ impl TextBook {
 
 const BODY: &str = "mrr-body";
 
-fn candidates(font: TextFont) -> &'static [(&'static str, u32)] {
-    match font {
+/// Reading fonts, best first. Well-regarded free book faces are used when the reader has
+/// installed them (Windows keeps per-user fonts in %LOCALAPPDATA%), then the system's own.
+fn candidates(font: TextFont) -> Vec<(PathBuf, u32)> {
+    let mut dirs = vec![PathBuf::from("C:/Windows/Fonts")];
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        dirs.insert(0, PathBuf::from(local).join("Microsoft/Windows/Fonts"));
+    }
+    let installed: &[&str] = match font {
+        TextFont::Serif => &[
+            "RIDIBatang.otf",               // 리디바탕
+            "KoPubWorld Batang Medium.ttf", // KoPub월드바탕
+            "KoPubWorldBatangMedium.ttf",
+            "NotoSerifKR-Regular.otf", // 본명조 / Noto Serif KR
+            "NotoSerifKR-Regular.ttf",
+            "NanumMyeongjo.ttf", // 나눔명조
+        ],
+        TextFont::Sans => &[
+            "Pretendard-Regular.otf",
+            "Pretendard-Regular.ttf",
+            "NotoSansKR-Regular.otf",
+            "NotoSansKR-Regular.ttf",
+            "NanumBarunGothic.ttf", // 나눔바른고딕
+        ],
+    };
+    let system: &[(&str, u32)] = match font {
         TextFont::Serif => &[
             ("C:/Windows/Fonts/batang.ttc", 0),   // 바탕 (Korean)
             ("C:/Windows/Fonts/yumin.ttf", 0),    // 游明朝 (Japanese)
@@ -161,7 +275,18 @@ fn candidates(font: TextFont) -> &'static [(&'static str, u32)] {
             ("/System/Library/Fonts/AppleSDGothicNeo.ttc", 0),
             ("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc", 0),
         ],
+    };
+    let mut out = Vec::new();
+    // at most one of the optional faces: the rest of the chain is for missing glyphs
+    if let Some(p) = installed
+        .iter()
+        .flat_map(|f| dirs.iter().map(move |d| d.join(f)))
+        .find(|p| p.exists())
+    {
+        out.push((p, 0));
     }
+    out.extend(system.iter().map(|(p, i)| (PathBuf::from(p), *i)));
+    out
 }
 
 /// Install the reading font as its own family, in front of egui's default fonts.
@@ -196,8 +321,8 @@ pub fn install_font(ctx: &egui::Context, style: &TextStyle) -> String {
     }
     // Korean font first, then a Japanese one, so mixed text gets matching glyphs.
     for (path, index) in candidates(style.font) {
-        let p = Path::new(path);
-        if p.exists() && try_load(p, *index, &mut defs) && used == default_name {
+        let p = path.as_path();
+        if p.exists() && try_load(p, index, &mut defs) && used == default_name {
             used = p
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
@@ -253,32 +378,44 @@ impl TextBook {
             s.size
         };
         let font_id = FontId::new(size, FontFamily::Name(BODY.into()));
+        let format = TextFormat {
+            font_id,
+            color: fg,
+            line_height: Some(if heading {
+                (m.line * 1.35).round()
+            } else {
+                m.line
+            }),
+            ..Default::default()
+        };
+        let indent = if s.indent && !heading && !text.is_empty() {
+            s.size
+        } else {
+            0.0
+        };
         let mut job = LayoutJob {
             sections: vec![LayoutSection {
-                leading_space: if s.indent && !heading && !text.is_empty() {
-                    s.size
-                } else {
-                    0.0
-                },
+                leading_space: indent,
                 byte_range: egui::text::ByteIndex(0)..egui::text::ByteIndex(text.len()),
                 wrap_indent: 0.0,
-                format: TextFormat {
-                    font_id,
-                    color: fg,
-                    line_height: Some(if heading {
-                        (m.line * 1.35).round()
-                    } else {
-                        m.line
-                    }),
-                    ..Default::default()
-                },
+                format: format.clone(),
             }],
             text,
-            justify: s.justify && !heading,
             ..Default::default()
         };
         job.wrap.max_width = m.col_w;
-        let g = painter.layout_job(job);
+        let mut g = painter.layout_job(job.clone());
+        if s.justify && !heading && g.rows.len() > 1 {
+            // egui's own justify adds whole pixels between every glyph, which letter-spaces
+            // Latin and Hangul words ("s p e n t"). Set it like a book instead: the slack of
+            // each line goes into its word spaces; lines without spaces (Japanese) spread it
+            // evenly between characters.
+            let (sections, trailing) =
+                justify_sections(&g, &job.text, m.col_w, s.size, indent, &format);
+            job.sections = sections;
+            job.wrap.max_width = m.col_w + trailing + 0.5;
+            g = painter.layout_job(job);
+        }
         if self.cache.len() > 4000 {
             self.cache.clear();
         }
