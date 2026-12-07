@@ -12,8 +12,8 @@ use crate::ui_kit;
 use manga_readers_room::i18n::{self, t, tf};
 use manga_readers_room::layout::ViewMode;
 use manga_readers_room::settings::{
-    Backdrop, ClickZones, Fit, NextVolume, Resume, Startup, Store, TextFont, TextTheme, UiTheme,
-    WheelMode,
+    Backdrop, ClickZones, DEFAULT_HIGH_QUALITY, DEFAULT_SHARPEN, Fit, NextVolume, Resume, Startup,
+    Store, TextFont, TextTheme, UiTheme, ViewPrefs, WheelMode,
 };
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -31,6 +31,8 @@ pub struct SettingsUi {
     pub open: bool,
     pub tab: Tab,
     confirm_clear: bool,
+    /// The tab whose "restore defaults" button was pressed once and awaits a second press.
+    confirm_reset: Option<Tab>,
     more: bool,
 }
 
@@ -106,6 +108,7 @@ pub fn show(
                     ] {
                         if nav_item(ui, &format!("{icon}  {}", t(key)), st.tab == tab) {
                             st.tab = tab;
+                            st.confirm_reset = None;
                         }
                     }
                 });
@@ -131,9 +134,9 @@ pub fn show(
                                 })
                                 .show(ui, |ui| match st.tab {
                                     Tab::View => view_tab(ui, st, store, filters),
-                                    Tab::Controls => controls_tab(ui, store),
+                                    Tab::Controls => controls_tab(ui, st, store),
                                     Tab::Saving => saving_tab(ui, st, store, &mut out),
-                                    Tab::Novel => novel_tab(ui, store),
+                                    Tab::Novel => novel_tab(ui, st, store),
                                     Tab::General => general_tab(ui, store, &mut out),
                                 });
                         });
@@ -280,9 +283,27 @@ fn view_tab(ui: &mut egui::Ui, st: &mut SettingsUi, store: &mut Store, filters: 
             .size(12.0)
             .color(ui_kit::pal(ui).dim),
     );
+    if reset_button(ui, st, Tab::View, t("set.reset.view_tip")) {
+        let d = ViewPrefs::default();
+        let v = &mut store.view;
+        v.fit = d.fit;
+        v.backdrop = d.backdrop;
+        v.upscale_small = d.upscale_small;
+        v.auto_wide_single = d.auto_wide_single;
+        v.spread_gap = d.spread_gap;
+        v.gutter_shadow = d.gutter_shadow;
+        v.page_turn_anim = d.page_turn_anim;
+        v.page_number = d.page_number;
+        store.default_layout = Default::default();
+        filters.high_quality = DEFAULT_HIGH_QUALITY;
+        filters.sharpen = DEFAULT_SHARPEN;
+        filters.brightness = 0.0;
+        filters.contrast = 1.0;
+        filters.gamma = 1.0;
+    }
 }
 
-fn controls_tab(ui: &mut egui::Ui, store: &mut Store) {
+fn controls_tab(ui: &mut egui::Ui, st: &mut SettingsUi, store: &mut Store) {
     let v = &mut store.view;
     ui_kit::section(ui, t("set.ctl.click"));
     ui_kit::row(ui, t("set.ctl.click_row"), None, |ui| {
@@ -322,6 +343,13 @@ fn controls_tab(ui: &mut egui::Ui, store: &mut Store) {
             .size(12.0)
             .color(ui_kit::pal(ui).dim),
     );
+    if reset_button(ui, st, Tab::Controls, t("set.reset.controls_tip")) {
+        let d = ViewPrefs::default();
+        let v = &mut store.view;
+        v.click_zones = d.click_zones;
+        v.wheel = d.wheel;
+        v.next_volume = d.next_volume;
+    }
 }
 
 fn saving_tab(ui: &mut egui::Ui, st: &mut SettingsUi, store: &mut Store, out: &mut Outcome) {
@@ -395,7 +423,7 @@ fn saving_tab(ui: &mut egui::Ui, st: &mut SettingsUi, store: &mut Store, out: &m
     });
 }
 
-fn novel_tab(ui: &mut egui::Ui, store: &mut Store) {
+fn novel_tab(ui: &mut egui::Ui, st: &mut SettingsUi, store: &mut Store) {
     let s = &mut store.text_style;
     ui_kit::section(ui, t("set.novel.look"));
     ui_kit::row(ui, t("set.novel.paper"), None, |ui| {
@@ -435,10 +463,37 @@ fn novel_tab(ui: &mut egui::Ui, store: &mut Store) {
     sw(ui, t("txt.two_page"), None, &mut s.two_page);
     sw(ui, t("txt.justify"), None, &mut s.justify);
     sw(ui, t("txt.indent"), None, &mut s.indent);
-    ui.add_space(8.0);
-    if ui.button(t("txt.defaults")).clicked() {
+    if reset_button(ui, st, Tab::Novel, t("set.reset.novel_tip")) {
+        // keep a font file the user picked; it is not a "taste" setting
+        let font = s.custom_font.take();
         *s = Default::default();
+        s.custom_font = font;
     }
+}
+
+/// "Restore defaults" at the bottom of a tab. The first press asks, the second one resets,
+/// so a stray click never wipes a setup. Returns true when the user confirmed.
+fn reset_button(ui: &mut egui::Ui, st: &mut SettingsUi, tab: Tab, tip: &str) -> bool {
+    ui.add_space(16.0);
+    let mut reset = false;
+    ui.horizontal(|ui| {
+        if st.confirm_reset == Some(tab) {
+            ui.label(egui::RichText::new(t("set.reset.confirm")).size(13.0));
+            if ui_kit::ghost_button(ui, t("set.reset.yes")).clicked() {
+                reset = true;
+                st.confirm_reset = None;
+            }
+            if ui_kit::ghost_button(ui, t("set.reset.no")).clicked() {
+                st.confirm_reset = None;
+            }
+        } else if ui_kit::ghost_button(ui, t("set.reset"))
+            .on_hover_text(tip)
+            .clicked()
+        {
+            st.confirm_reset = Some(tab);
+        }
+    });
+    reset
 }
 
 fn general_tab(ui: &mut egui::Ui, store: &mut Store, out: &mut Outcome) {
