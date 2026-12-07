@@ -197,6 +197,7 @@ fn view_tab(ui: &mut egui::Ui, st: &mut SettingsUi, store: &mut Store, filters: 
             &[
                 (ViewMode::Single, t("view.single")),
                 (ViewMode::Double, t("view.double")),
+                (ViewMode::Scroll, t("view.scroll")),
             ],
         );
     });

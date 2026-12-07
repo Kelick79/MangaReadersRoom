@@ -314,6 +314,10 @@ pub struct Store {
     /// What each archive holds: its volume folders, or nothing when it is one book.
     #[serde(default)]
     pub archives: HashMap<String, Vec<String>>,
+    /// PDFs whose text layer has been checked (image book or text book), so the check
+    /// runs once per file, in the background.
+    #[serde(default)]
+    pub pdf_checked: std::collections::HashSet<PathBuf>,
     /// The reader's own grouping ("이 시리즈에 합치기 / 시리즈에서 빼기"), by book path:
     /// the stack's group and series name. Kept across rescans.
     #[serde(default)]
