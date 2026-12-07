@@ -130,11 +130,11 @@ mod tests {
     #[test]
     fn format_breaks_ties_between_manga_and_novel() {
         let r = rank(
-            "늑대와 향신료",
+            "여우와 별가루",
             Kind::Novel,
             vec![
-                c(&["Ookami to Koushinryou", "늑대와 향신료"], "MANGA"),
-                c(&["Ookami to Koushinryou", "늑대와 향신료"], "NOVEL"),
+                c(&["Kitsune to Hoshikuzu", "여우와 별가루"], "MANGA"),
+                c(&["Kitsune to Hoshikuzu", "여우와 별가루"], "NOVEL"),
             ],
         );
         assert_eq!(r[0].1.format, "NOVEL");

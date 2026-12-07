@@ -143,15 +143,15 @@ mod tests {
         assert_eq!(Lang::of("進撃の巨人"), Lang::Japanese);
         assert_eq!(Lang::of("寄生獣"), Lang::Japanese);
         assert_eq!(Lang::of("Attack on Titan"), Lang::Latin);
-        assert_eq!(Lang::of("레이디x바틀러"), Lang::Korean);
+        assert_eq!(Lang::of("메이드x기사"), Lang::Korean);
     }
 
     #[test]
     fn queries() {
-        assert_eq!(clean("간츠 01~37권 (완) e북"), "간츠");
+        assert_eq!(clean("가넷 01~37권 (완) e북"), "가넷");
         assert_eq!(
-            clean("똥겜헌터, 갓겜에 도전하려하다 1~201화"),
-            "똥겜헌터, 갓겜에 도전하려하다"
+            clean("별똥별 사냥꾼, 다시 하늘로 1~201화"),
+            "별똥별 사냥꾼, 다시 하늘로"
         );
         assert_eq!(clean("[스캔] 몬스터 완전판 1-9권 완결"), "몬스터");
         assert_eq!(clean("Berserk v01-41 Digital"), "Berserk");

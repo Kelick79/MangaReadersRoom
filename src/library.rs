@@ -78,7 +78,7 @@ pub struct Identity {
 /// run over thousands of books).
 ///
 /// The folder is the strongest hint: a book named only "003권" takes its folder's name,
-/// and a book whose name and folder name agree ("가이버/강식장갑 가이버 26권") takes the
+/// and a book whose name and folder name agree ("가디언/철갑기사 가디언 26권") takes the
 /// shorter, shared name. Folders that only repeat the series or describe the files
 /// ("1~6권+일러스트", "pdf") are looked through when deciding which shelf a stack sits on,
 /// so the same series split over sub-folders still forms one stack.
@@ -188,12 +188,12 @@ pub fn identify(path: &Path) -> Identity {
     }
 }
 
-/// A volume folder inside an archive ("센고쿠 2부 01~15完.zip/15完"): the archive is the
+/// A volume folder inside an archive ("하나비 2부 01~15完.zip/15完"): the archive is the
 /// series and its own stack (parts in one folder do not mix), the folder is the volume.
 fn identify_archive_volume(path: &Path, archive: &Path) -> Identity {
     let name = display_title(archive);
     let series = naming::tidy(&naming::strip_brackets(&name));
-    // drop a trailing range such as "01~15完", but keep "2부 천정기"
+    // drop a trailing range such as "01~15完", but keep "2부 천공기"
     let series = match series.rfind(|c: char| c.is_whitespace()) {
         Some(i)
             if series[i..].chars().any(|c| c.is_ascii_digit())
@@ -258,7 +258,7 @@ pub fn expand_archives(
 }
 
 /// Second pass over a whole library: in a folder named after a series, books whose own
-/// names did not say so ("외전 …", "나친적 5권", "미사카ss") join that series' stack.
+/// names did not say so ("외전 …", "나우없 5권", "유키노ss") join that series' stack.
 /// Folders named after nothing in them (collections, "기타") are left alone.
 pub fn regroup(entries: &mut [Entry]) {
     let mut by_dir: HashMap<PathBuf, Vec<usize>> = HashMap::new();
@@ -664,22 +664,22 @@ mod tests {
     #[test]
     fn folder_names_the_series() {
         let id = |p: &str| identify(Path::new(p));
-        let a = id("/c/_Done/똥겜헌터, 갓겜에 도전하려하다 1~201화/003권");
-        let b = id("/c/_Done/똥겜헌터, 갓겜에 도전하려하다 1~201화/002");
-        assert_eq!(a.title, "똥겜헌터, 갓겜에 도전하려하다 003권");
+        let a = id("/c/_Done/별똥별 사냥꾼, 다시 하늘로 1~201화/003권");
+        let b = id("/c/_Done/별똥별 사냥꾼, 다시 하늘로 1~201화/002");
+        assert_eq!(a.title, "별똥별 사냥꾼, 다시 하늘로 003권");
         assert_eq!(a.volume, Some(3));
         assert_eq!(a.group, b.group);
         // another series' bare "003" stays apart
-        assert_ne!(a.group, id("/c/_Done/무직전생 1~121화/003").group);
+        assert_ne!(a.group, id("/c/_Done/은빛여정 1~121화/003").group);
     }
 
     #[test]
     fn subfolder_editions_and_illustrations_join_the_series() {
         let id = |p: &str| identify(Path::new(p));
-        let top = id("/n/나는 친구가 적다/나는 친구가 적다 8권.txt");
-        let sub = id("/n/나는 친구가 적다/나는 친구가 적다 1~6권+일러스트/나는 친구가 적다 01.txt");
+        let top = id("/n/나는 우산이 없다/나는 우산이 없다 8권.txt");
+        let sub = id("/n/나는 우산이 없다/나는 우산이 없다 1~6권+일러스트/나는 우산이 없다 01.txt");
         let ill = id(
-            "/n/나는 친구가 적다/나는 친구가 적다 1~6권+일러스트/나는 친구가 적다 1권 일러스트.zip",
+            "/n/나는 우산이 없다/나는 우산이 없다 1~6권+일러스트/나는 우산이 없다 1권 일러스트.zip",
         );
         assert_eq!(top.group, sub.group);
         assert_eq!(top.group, ill.group);
@@ -690,11 +690,11 @@ mod tests {
     fn regroup_pulls_side_stories_into_the_folder_series() {
         let e = |p: &str| Entry::new(Path::new(p), Kind::Novel, 0);
         let mut list = vec![
-            e("/n/오늘부터 마왕/1권 오늘부터 (마)가 붙는 자유업!.txt"),
-            e("/n/오늘부터 마왕/2권 이번엔 (마)자가 붙는 최종병기!.txt"),
-            e("/n/오늘부터 마왕/외전 진마국에서 다시 만나요.txt"),
-            e("/n/기타/샷건.txt"),
-            e("/n/기타/투왕.txt"),
+            e("/n/오늘부터 성주/1권 오늘부터 (별)이 뜨는 자유업!.txt"),
+            e("/n/오늘부터 성주/2권 이번엔 (별)자가 붙는 비밀병기!.txt"),
+            e("/n/오늘부터 성주/외전 별나라에서 다시 만나요.txt"),
+            e("/n/기타/도토리.txt"),
+            e("/n/기타/솔방울.txt"),
         ];
         regroup(&mut list);
         assert_eq!(list[0].group, list[2].group);
@@ -740,14 +740,14 @@ mod tests {
 
     #[test]
     fn volumes_inside_an_archive() {
-        let a = Path::new("/c/센고쿠 1~4부/센고쿠 2부 천정기[미야시타 히데키] 01~15完.zip");
+        let a = Path::new("/c/하나비 1~4부/하나비 2부 천공기[모리 하루토] 01~15完.zip");
         let id = identify(&a.join("15完"));
-        assert_eq!(id.series, "센고쿠 2부 천정기");
+        assert_eq!(id.series, "하나비 2부 천공기");
         assert_eq!(id.volume, Some(15));
         assert!(id.group.starts_with("zip:"));
-        let other = identify(&Path::new("/c/센고쿠 1~4부/센고쿠 3부 01~10.zip").join("01"));
+        let other = identify(&Path::new("/c/하나비 1~4부/하나비 3부 01~10.zip").join("01"));
         assert_ne!(id.group, other.group);
-        let nested = identify(&a.join("센고쿠/03"));
+        let nested = identify(&a.join("하나비/03"));
         assert_eq!((nested.volume, nested.group), (Some(3), id.group));
     }
 }

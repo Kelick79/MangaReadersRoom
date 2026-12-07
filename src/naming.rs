@@ -84,7 +84,7 @@ pub fn strip_brackets(s: &str) -> String {
 }
 
 /// A key that ignores case, spacing and punctuation, so "나는친구가적다" and
-/// "나는 친구가 적다" or "Re:Zero" and "Re：ZERO" land together.
+/// "나는 우산이 없다" or "Re:Zero" and "Re：ZERO" land together.
 pub fn compact(s: &str) -> String {
     s.chars()
         .filter(|c| c.is_alphanumeric())
@@ -169,7 +169,7 @@ pub fn split(title: &str) -> (String, Option<u32>) {
             let word: String = chars[w..start].iter().collect::<String>().to_lowercase();
             !PREFIXES.contains(&word.as_str())
         };
-        // "마리미떼 10부 레이니블루": a number with a unit may be followed by a subtitle
+        // "비단정원 10부 레이니블루": a number with a unit may be followed by a subtitle
         let unit_with_subtitle = unit.is_some()
             && start > 0
             && !chars[..start].iter().collect::<String>().trim().is_empty()
@@ -243,7 +243,7 @@ pub fn split(title: &str) -> (String, Option<u32>) {
         }
         end = start;
     }
-    // "가스라기 - 상 / 중 / 하", "Title 上": parts without a number
+    // "바람개비 - 상 / 중 / 하", "Title 上": parts without a number
     let tt = tidy(&t);
     for (marks, v) in [
         (["상", "上", "전편"], 1),
@@ -297,8 +297,8 @@ pub fn leading_number(title: &str) -> Option<(u32, String)> {
     Some((v, rest.replace('_', " ")))
 }
 
-/// The first number written after the series name: "테메레르 01 왕의 용" -> 1,
-/// "풀 메탈 패닉! (03) 늑대" -> 3, "쓰르라미 울 적에 - 2.와타나가시" -> 2. For names whose
+/// The first number written after the series name: "은하수 01 왕의 별" -> 1,
+/// "풀 스윙 패닉! (03) 늑대" -> 3, "매미가 울 적에 - 2.이야기" -> 2. For names whose
 /// volume number is followed by a subtitle instead of sitting at the end.
 pub fn number_after_series(title: &str, series: &str) -> Option<u32> {
     let key = compact(series);
@@ -345,8 +345,8 @@ pub fn number_after_series(title: &str, series: &str) -> Option<u32> {
 }
 
 /// The series a folder name stands for: "Title 1~201화, 번외 포함" -> "Title",
-/// "킹덤 077" -> "킹덤", "pdf_헌터X헌터 신장판 01~38" -> "헌터X헌터 신장판",
-/// "나는 친구가 적다 1~6권+일러스트" -> "나는 친구가 적다". Empty when nothing is left.
+/// "왕국 077" -> "왕국", "pdf_스타X스타 신장판 01~38" -> "스타X스타 신장판",
+/// "나는 우산이 없다 1~6권+일러스트" -> "나는 우산이 없다". Empty when nothing is left.
 pub fn folder_series(name: &str) -> String {
     let mut s = strip_brackets(name);
     if let Some((_, rest)) = leading_number(&s) {
@@ -423,81 +423,81 @@ mod tests {
     fn splits_messy_tails() {
         let s = |t| split(t);
         assert_eq!(
-            s("나는 친구가 적다 5 - 부제"),
-            ("나는 친구가 적다".into(), Some(5))
+            s("나는 우산이 없다 5 - 부제"),
+            ("나는 우산이 없다".into(), Some(5))
         );
         assert_eq!(
-            s("나는 친구가 적다 6권 上"),
-            ("나는 친구가 적다".into(), Some(6))
+            s("나는 우산이 없다 6권 上"),
+            ("나는 우산이 없다".into(), Some(6))
         );
         assert_eq!(
-            s("나는 친구가 적다 10권 완결"),
-            ("나는 친구가 적다".into(), Some(10))
+            s("나는 우산이 없다 10권 완결"),
+            ("나는 우산이 없다".into(), Some(10))
         );
         assert_eq!(
-            s("나는 친구가 적다 1권 일러스트"),
-            ("나는 친구가 적다".into(), Some(1))
+            s("나는 우산이 없다 1권 일러스트"),
+            ("나는 우산이 없다".into(), Some(1))
         );
         assert_eq!(
-            s("나는 친구가 적다 8.5권"),
-            ("나는 친구가 적다".into(), Some(8))
+            s("나는 우산이 없다 8.5권"),
+            ("나는 우산이 없다".into(), Some(8))
         );
         assert_eq!(
-            s("나는 친구가 적다 1-2권"),
-            ("나는 친구가 적다".into(), Some(1))
+            s("나는 우산이 없다 1-2권"),
+            ("나는 우산이 없다".into(), Some(1))
         );
         assert_eq!(
-            s("강식장갑 가이버 30~31"),
-            ("강식장갑 가이버".into(), Some(30))
+            s("철갑기사 가디언 30~31"),
+            ("철갑기사 가디언".into(), Some(30))
         );
         assert_eq!(
-            s("베르세르크 358화~368화"),
-            ("베르세르크".into(), Some(358))
+            s("검은 순례자 358화~368화"),
+            ("검은 순례자".into(), Some(358))
         );
-        assert_eq!(s("가스라기 - 하 [완결]"), ("가스라기".into(), Some(3)));
-        assert_eq!(s("가스라기 - 상"), ("가스라기".into(), Some(1)));
+        assert_eq!(s("바람개비 - 하 [완결]"), ("바람개비".into(), Some(3)));
+        assert_eq!(s("바람개비 - 상"), ("바람개비".into(), Some(1)));
         assert_eq!(s("15完"), ("".into(), Some(15)));
     }
 
     #[test]
     fn unit_then_subtitle() {
         assert_eq!(
-            split("마리미떼 10부 레이니블루"),
-            ("마리미떼".into(), Some(10))
+            split("비단정원 10부 레이니블루"),
+            ("비단정원".into(), Some(10))
         );
     }
 
     #[test]
     fn leading_numbers() {
         assert_eq!(
-            leading_number("01. 마리아님이 보고 계셔-황장미혁명"),
-            Some((1, "마리아님이 보고 계셔-황장미혁명".into()))
+            leading_number("01. 수녀님이 지켜보셔-청장미혁명"),
+            Some((1, "수녀님이 지켜보셔-청장미혁명".into()))
         );
         assert_eq!(
-            leading_number("27 당신을 찾아서"),
-            Some((27, "당신을 찾아서".into()))
+            leading_number("27 너를 찾아서"),
+            Some((27, "너를 찾아서".into()))
         );
         assert_eq!(leading_number("2001 space"), None);
-        assert_eq!(leading_number("13써클"), None);
+        assert_eq!(leading_number("7써클"), None);
     }
 
     #[test]
     fn numbers_before_subtitles() {
         assert_eq!(
-            number_after_series("테메레르 01 왕의 용", "테메레르"),
+            number_after_series("은하수 01 왕의 별", "은하수"),
             Some(1)
         );
         assert_eq!(
-            number_after_series("풀 메탈 패닉! (03) 늑대", "풀 메탈 패닉"),
+            number_after_series("풀 스윙 패닉! (03) 늑대", "풀 스윙 패닉"),
             Some(3)
         );
         assert_eq!(
-            number_after_series("쓰르라미 울 적에 - 2.와타나가시", "쓰르라미 울 적에"),
+            number_after_series("매미가 울 적에 - 2.이야기", "매미가 울 적에"),
             Some(2)
         );
-        assert_eq!(number_after_series("13써클", "13써클"), None);
+        assert_eq!(number_after_series("7써클", "7써클"), None);
         assert_eq!(
-            leading_number("1권 오늘부터 (마)가 붙는 자유업!").map(|x| x.0),
+            leading_number("1권 오늘부터 (별)이 뜨는 자유업!").map(|x| x.0),
             Some(1)
         );
     }
@@ -513,25 +513,25 @@ mod tests {
     fn folder_names() {
         let f = folder_series;
         assert_eq!(
-            f("똥겜헌터, 갓겜에 도전하려하다 1~201화"),
-            "똥겜헌터, 갓겜에 도전하려하다"
+            f("별똥별 사냥꾼, 다시 하늘로 1~201화"),
+            "별똥별 사냥꾼, 다시 하늘로"
         );
         assert_eq!(
-            f("유라기장의 유우나 1~202화, 번외, 특별편 포함"),
-            "유라기장의 유우나"
+            f("하루카장의 하나 1~202화, 번외, 특별편 포함"),
+            "하루카장의 하나"
         );
-        assert_eq!(f("킹덤 077"), "킹덤");
-        assert_eq!(f("pdf_헌터X헌터 신장판 01~38"), "헌터X헌터 신장판");
-        assert_eq!(f("나는 친구가 적다 1~6권+일러스트"), "나는 친구가 적다");
-        assert_eq!(f("[나오미 노빅]테메레르 1-9 完"), "테메레르");
+        assert_eq!(f("왕국 077"), "왕국");
+        assert_eq!(f("pdf_스타X스타 신장판 01~38"), "스타X스타 신장판");
+        assert_eq!(f("나는 우산이 없다 1~6권+일러스트"), "나는 우산이 없다");
+        assert_eq!(f("[리나 모건]은하수 1-9 完"), "은하수");
         assert_eq!(
-            f("오오쿠보 아츠시] 불꽃 소방대(염염의 소방대) 1~263화"),
-            "불꽃 소방대"
+            f("오카다 유이] 불꽃 우체국(염염의 우체국) 1~263화"),
+            "불꽃 우체국"
         );
-        assert_eq!(f("센고쿠 2부 천정기[미야시타 히데키] 01~15完"), "센고쿠");
+        assert_eq!(f("하나비 2부 천공기[모리 하루토] 01~15完"), "하나비");
         assert_eq!(f("_Novels2"), "Novels2");
         assert_eq!(f("1~6권"), "");
-        assert_eq!(f("02 부기팝 VS 이미지네이터"), "부기팝 VS 이미지네이터");
+        assert_eq!(f("02 부엉이 VS 이미지네이터"), "부엉이 VS 이미지네이터");
         assert_eq!(f("완결"), "");
     }
 }

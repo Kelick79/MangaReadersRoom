@@ -99,7 +99,7 @@ pub fn split_archive_path(path: &Path) -> Option<(PathBuf, String)> {
     None
 }
 
-/// The volume folders of an archive such as "센고쿠 2부 01~15完.zip" that holds folders
+/// The volume folders of an archive such as "하나비 2부 01~15完.zip" that holds folders
 /// 01 … 14, 15完, each a volume with its own cover. Reads only the list of names (no
 /// pages are unpacked). Empty when the archive is one book: pages at the top, or only
 /// one folder. A single folder wrapping everything ("Title/01/…") is looked through.
