@@ -15,7 +15,7 @@ is saved on every page. Nothing extra to install, nothing left behind.
 - [Feature tour with screenshots](docs/index.html): open it in a browser, or
   serve the `docs/` folder with GitHub Pages
 
-## Features (v0.3.3)
+## Features (v0.4.0)
 
 - **Japanese manga mode**: right-to-left, two-page spreads, cover alone.
   Wide pages are shown alone automatically; one key fixes pairs that are
@@ -53,12 +53,19 @@ is saved on every page. Nothing extra to install, nothing left behind.
   drop a folder or book on the window to add it.
 - **Bookmarks**: B while reading; the Bookmarks shelf opens the book at that
   page.
+- **Book information** (off until you turn it on): genres, tags, authors,
+  status and original title for each series from AniList, MangaUpdates and
+  Open Library, with no account or key. Filter by genre and tag; unsure
+  matches wait on a "Needs a look" shelf. Optional AI help through your own
+  Claude Code or Codex CLI picks among database results, never invents
+  them. Only series names are sent. Japanese series open right-to-left
+  automatically.
 - **Archives of volumes**: a ZIP holding one folder per volume becomes a
   series of volumes.
 - **Calm screen**: reading bars stay hidden until you move the mouse to the
   top or bottom edge (Tab pins them). Right-click a page for the view menu.
 
-Planned: book information from public sources, automatic pairing suggestions.
+Planned: automatic pairing suggestions, reading history.
 
 ## Install
 
@@ -148,3 +155,6 @@ Microsoft Store packaging is described in [docs/STORE.md](docs/STORE.md).
 - Novels are set in **RIDIBatang** (리디바탕) by RIDI Corporation,
   <https://ridicorp.com/ridibatang/>, under the SIL Open Font License 1.1.
 - PDF pages that are not plain scans are rendered by **pdfium**.
+- Book information comes from [AniList](https://anilist.co),
+  [MangaUpdates](https://www.mangaupdates.com) and
+  [Open Library](https://openlibrary.org).
