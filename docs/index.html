@@ -72,7 +72,7 @@ ul.ticks li::before{content:"";position:absolute;left:2px;top:.55em;width:12px;h
 .tag{position:absolute;background:var(--coral);color:#fff;font-weight:600;font-size:14px;padding:5px 11px;border-radius:999px;white-space:nowrap;box-shadow:0 6px 16px -6px #000}
 .arrow{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:#151518e6;color:#fff;border:2px solid var(--coral);border-radius:999px;padding:8px 18px;font-weight:600;font-size:15px;white-space:nowrap}
 .trio{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:16px}
-.formats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-top:36px}
+.formats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:14px;margin-top:36px}
 .fmt{background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:18px}
 .fmt b{display:block;font-family:"Zen Kaku Gothic New",sans-serif;font-size:22px;font-weight:900;color:var(--coral);margin-bottom:6px}
 .fmt p{font-size:14.5px;color:var(--dim);margin:0}
@@ -101,7 +101,7 @@ footer{border-top:1px solid var(--line);padding:36px 0 48px;color:var(--dim);fon
 footer .wrap{display:flex;flex-wrap:wrap;gap:16px 32px;justify-content:space-between}
 footer a{color:var(--ink)}
 .end{text-align:left;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:24px;align-items:center}
-@media(max-width:900px){.formats{grid-template-columns:repeat(2,minmax(0,1fr))}.facts{grid-template-columns:repeat(2,minmax(0,1fr))}.obi .wrap{grid-template-columns:repeat(2,minmax(0,1fr))}.obi div:nth-child(3){border-left:0;padding-left:0}}
+@media(max-width:1100px){.formats{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:900px){.formats{grid-template-columns:repeat(2,minmax(0,1fr))}.facts{grid-template-columns:repeat(2,minmax(0,1fr))}.obi .wrap{grid-template-columns:repeat(2,minmax(0,1fr))}.obi div:nth-child(3){border-left:0;padding-left:0}}
 @media(max-width:760px){.hero-top,.feat,.feat.flip,.pair,.soon,.end{grid-template-columns:minmax(0,1fr)}.feat.flip .copy{order:0}nav .links{display:none}nav .btn{margin-left:auto}.tag,.arrow{font-size:12.5px}}
 @media(max-width:480px){.formats,.facts,.obi .wrap,.trio{grid-template-columns:minmax(0,1fr)}.obi div{border-left:0;padding-left:0;border-top:1px solid #ffffff40}.obi div:first-child{border-top:0}}
 </style>
@@ -143,7 +143,7 @@ footer a{color:var(--ink)}
     </div>
     <div class="win">
       <div class="bar"><i></i><i></i><i></i><span>Manga Readers Room</span></div>
-      <img src="images/library-night.webp" width="1440" height="900" alt="The library: a Continue reading row with progress bars, and a bookshelf of covers grouped into series, with shelves and library folders in the sidebar.">
+      <img src="images/library-night.webp" width="1400" height="900" alt="The library: a Continue reading row with progress bars, and a bookshelf of covers grouped into series, with shelves and library folders in the sidebar.">
     </div>
   </div>
 </header>
@@ -199,6 +199,7 @@ footer a{color:var(--ink)}
       <div class="fmt"><b>ZIP / CBZ</b><p>Read straight from the archive. A ZIP holding one folder per volume becomes a series.</p></div>
       <div class="fmt"><b>PDF</b><p>Scanned pages at their original quality. Text, vector and other pages are drawn by pdfium, the engine in Chrome.</p></div>
       <div class="fmt"><b>TXT novels</b><p>UTF-8, UTF-16, Korean CP949 and Japanese Shift-JIS are detected for you.</p></div>
+      <div class="fmt"><b>Webtoons</b><p>Books of tall strips open in Scroll view: one continuous column, no gaps, no spreads.</p></div>
     </div>
   </div>
 </section>
@@ -239,9 +240,9 @@ footer a{color:var(--ink)}
     <div class="feat">
       <div class="copy">
         <h2>A library that feels like your own shelf</h2>
-        <p>Point it at your folders and your books sit on a shelf with their covers. Volumes are <strong>grouped into series by folder and file name</strong>, even files called only "003", with a Continue reading row on top. It follows Windows light and dark mode, or pick Night (graphite) or Day (paper and wood).</p>
+        <p>Point it at your folders and your books sit on a shelf with their covers. Volumes are <strong>grouped into series by folder and file name</strong>, even files called only "003", with a Continue reading row on top. Every shelf and folder has its own icon, and a book without a cover picture gets a <strong>cloth-bound cover with its title in gilt serif type</strong>, one cloth colour per series. It follows Windows light and dark mode, or pick Night (graphite) or Day (paper and wood).</p>
       </div>
-      <div class="win"><img src="images/library-day.webp" width="1440" height="900" alt="The library in the Day theme: warm paper colours with a wooden shelf line under each row of covers." loading="lazy"></div>
+      <div class="win"><img src="images/library-day.webp" width="1400" height="900" alt="The library in the Day theme: warm paper colours with a wooden shelf line under each row of covers." loading="lazy"></div>
     </div>
     <div class="feat flip" style="margin-top:clamp(36px,5vw,64px)">
       <div class="copy">
@@ -249,7 +250,7 @@ footer a{color:var(--ink)}
         <ul class="ticks">
           <li>Shelves for Reading, Unread, Finished and Hidden, plus a folder tree</li>
           <li>A Read next list you can drag into order</li>
-          <li>Star ratings for books and series, bookmarks, search and sorting</li>
+          <li>Star ratings for books and series, a rating filter (★4 and up), bookmarks, search and sorting</li>
           <li>Select many books with Ctrl or Shift, merge or split series</li>
           <li>Hide a book and it leaves the shelf. <strong>Your files are never deleted or moved</strong></li>
           <li>Smooth with thousands of books</li>

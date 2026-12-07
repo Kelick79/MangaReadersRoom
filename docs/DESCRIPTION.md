@@ -38,6 +38,9 @@ to be different.
 **Never lose your place.** Your position is saved about a second after
 every page turn. On the last page, one more press opens the next volume.
 
+**Webtoons scroll.** Books of tall strips open as one continuous column you
+scroll down, without page gaps or spreads.
+
 **Sharp at any size.** Pages are scaled on the GPU with a high-quality
 filter, with brightness, contrast and gamma when a scan needs help.
 
@@ -49,7 +52,8 @@ for long reading on screens, with book-style justification.
 **A cozy library that stays tidy.** Your books sit on a shelf with their
 covers, grouped into series by folder and file name, with a "continue
 reading" row. Keep a read-next list, rate books and series, bookmark pages,
-and hide what you don't want to see. Smooth with thousands of books. Follows
+and hide what you don't want to see. Books without a cover picture get a
+cloth-bound cover with the title in gilt serif type. Smooth with thousands of books. Follows
 Windows light and dark mode.
 
 **It knows your books.** Turn on book information and each series gets
@@ -77,6 +81,7 @@ Traditional Chinese, Spanish, Brazilian Portuguese, French, German, Russian.
 - Reading position saved on every page turn
 - Next volume opens from the last page
 - Fit to page, width, height or original size, with zoom and pan
+- Webtoons open as one continuous vertical scroll
 - GPU high-quality scaling, brightness, contrast and gamma
 - Image folders, ZIP, CBZ and PDF (JPEG, PNG, WebP, GIF, BMP)
 - Scanned PDF pages shown at their original quality, without re-rendering

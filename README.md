@@ -29,6 +29,8 @@ is saved on every page. Nothing extra to install, nothing left behind.
   the next volume.
 - **Fit and zoom**: page, width, height or original size; zoom with
   drag-to-pan; Space scrolls a tall page before turning it.
+- **Webtoons**: books of very tall strips open in Scroll view, one
+  continuous column; Single, Two pages and Scroll are one switch.
 - **Picture quality**: GPU linear-light Lanczos scaling with sharpening,
   brightness, contrast and gamma.
 - **Viewing options**: backdrop colour, gap between pages, and optional
@@ -45,7 +47,9 @@ is saved on every page. Nothing extra to install, nothing left behind.
 - **Library home**: cover bookshelf, continue reading, series grouped by
   folder and file name, shelves (reading, unread, finished, hidden, read
   next, bookmarks, recently added, new volumes, needs tidying), a folder
-  tree, Images / Text filter, sorting by rating, and search. Follows
+  tree, Images / Text filter, rating filter (★4 and up …), sorting by rating,
+  and search, with line icons in the sidebar. Books without a cover picture
+  get a cloth-bound cover with the title in gilt serif type. Follows
   Windows light / dark, or pick Night (graphite) or Day (paper and wood).
 - **Organise**: select several books (Ctrl / Shift+click, Ctrl+A), hide
   (files are never deleted), mark read or unread, merge or split series, rate

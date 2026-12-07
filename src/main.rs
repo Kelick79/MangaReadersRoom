@@ -2,6 +2,7 @@
 
 mod app;
 mod gpu;
+mod icons;
 mod library_view;
 mod settings_view;
 mod text_view;

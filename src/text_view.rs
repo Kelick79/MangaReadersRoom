@@ -348,8 +348,41 @@ pub fn install_font(ctx: &egui::Context, style: &TextStyle) -> String {
     let mut family = chain;
     family.extend(defs.families[&FontFamily::Proportional].iter().cloned());
     defs.families.insert(FontFamily::Name(BODY.into()), family);
+    add_cover_family(&mut defs);
     ctx.set_fonts(defs);
     used
+}
+
+/// The face placeholder covers set their titles in: the bundled RIDIBatang when it is
+/// there (1.5 MB), otherwise the UI font. Never a large system CJK font, which would slow
+/// every start for a decoration.
+pub const COVER: &str = "mrr-cover";
+
+fn bundled_serif() -> Option<PathBuf> {
+    std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(|d| d.join("fonts").join("RIDIBatang.otf")))
+        .filter(|p| p.exists())
+}
+
+fn add_cover_family(defs: &mut FontDefinitions) {
+    let mut family = Vec::new();
+    if let Some(bytes) = bundled_serif().and_then(|p| std::fs::read(p).ok()) {
+        defs.font_data.insert(
+            "mrr-cover:ridi".into(),
+            Arc::new(FontData::from_owned(bytes)),
+        );
+        family.push("mrr-cover:ridi".to_string());
+    }
+    family.extend(defs.families[&FontFamily::Proportional].iter().cloned());
+    defs.families.insert(FontFamily::Name(COVER.into()), family);
+}
+
+/// Fonts for the library, set once at start: egui's defaults plus the cover face.
+pub fn install_ui_fonts(ctx: &egui::Context) {
+    let mut defs = FontDefinitions::default();
+    add_cover_family(&mut defs);
+    ctx.set_fonts(defs);
 }
 
 // ---------------------------------------------------------------------------------------

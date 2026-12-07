@@ -13,6 +13,8 @@ use std::collections::BTreeSet;
 pub enum ViewMode {
     Single,
     Double,
+    /// Webtoon: one column of pages read by scrolling down.
+    Scroll,
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
