@@ -12,7 +12,14 @@ $ErrorActionPreference = "Stop"
 $fonts = Join-Path $Dest "fonts"
 New-Item -ItemType Directory $fonts -Force | Out-Null
 $out = Join-Path $fonts "RIDIBatang.otf"
-Invoke-WebRequest $Url -OutFile $out
+try {
+  Invoke-WebRequest $Url -OutFile $out -UserAgent "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
+} catch {
+  # Never block a release on the font: the app falls back to the system serif.
+  Write-Host "::warning::Could not download RIDIBatang ($($_.Exception.Message)); this build uses the system serif."
+  Remove-Item $out -ErrorAction SilentlyContinue
+  exit 0
+}
 $hash = (Get-FileHash $out -Algorithm SHA256).Hash.ToLowerInvariant()
 if ($hash -ne $Sha256) {
   Remove-Item $out
