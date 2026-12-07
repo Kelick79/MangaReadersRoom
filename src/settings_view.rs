@@ -39,11 +39,17 @@ pub struct SettingsUi {
     /// Draw attention to the AI switch (opened from the series info panel).
     pub highlight_ai: Option<std::time::Instant>,
     confirm_meta_clear: bool,
+    /// The library folder whose "기록까지 모두 지우기" was pressed once.
+    confirm_forget: Option<PathBuf>,
 }
 
 pub enum Request {
     AddRoot,
     RemoveRoot(PathBuf),
+    /// Take a library folder out and forget every record under it.
+    ForgetRoot(PathBuf),
+    /// Pick where a library folder lives now.
+    Relocate(PathBuf),
     ClearHistory,
     OpenDataFolder,
     /// Look up every series without information now.
@@ -153,7 +159,7 @@ pub fn show(
                                     Tab::Controls => controls_tab(ui, st, store),
                                     Tab::Saving => saving_tab(ui, st, store, &mut out),
                                     Tab::Novel => novel_tab(ui, st, store),
-                                    Tab::General => general_tab(ui, store, &mut out),
+                                    Tab::General => general_tab(ui, st, store, &mut out),
                                 });
                         });
                 });
@@ -507,7 +513,7 @@ fn reset_button(ui: &mut egui::Ui, st: &mut SettingsUi, tab: Tab, tip: &str) -> 
     reset
 }
 
-fn general_tab(ui: &mut egui::Ui, store: &mut Store, out: &mut Outcome) {
+fn general_tab(ui: &mut egui::Ui, st: &mut SettingsUi, store: &mut Store, out: &mut Outcome) {
     ui_kit::section(ui, t("set.sec.app"));
     let sys = i18n::LANGS[i18n::system_lang()].native;
     let current = match &store.language {
@@ -551,11 +557,53 @@ fn general_tab(ui: &mut egui::Ui, store: &mut Store, out: &mut Outcome) {
     ui_kit::section(ui, t("lib.folders"));
     let mut remove = None;
     for r in &store.roots {
+        let away = store.places.get(r).copied();
+        let desc = match away {
+            Some(manga_readers_room::presence::Place::Unplugged) => Some(t("lib.unplugged_desc")),
+            Some(manga_readers_room::presence::Place::FolderGone) => {
+                Some(t("lib.folder_gone_desc"))
+            }
+            _ => None,
+        };
         ui_kit::row(ui, &r.display().to_string(), None, |ui| {
             if ui_kit::icon_button(ui, "✕", t("lib.remove_folder")).clicked() {
                 remove = Some(r.clone());
             }
         });
+        if let Some(desc) = desc {
+            // the drive is unplugged or the folder gone: say so, and what can be done
+            ui.label(
+                egui::RichText::new(desc)
+                    .size(12.0)
+                    .color(ui_kit::pal(ui).dim),
+            );
+            ui.horizontal(|ui| {
+                if ui
+                    .button(t("lib.relocate"))
+                    .on_hover_text(t("lib.relocate_tip"))
+                    .clicked()
+                {
+                    out.requests.push(Request::Relocate(r.clone()));
+                }
+                let n = store.entries.iter().filter(|e| e.path.starts_with(r)).count();
+                let n = n.to_string();
+                let asking = st.confirm_forget.as_ref() == Some(r);
+                let label = if asking {
+                    tf("lib.forget_confirm", &[&n])
+                } else {
+                    tf("lib.forget_root", &[&n])
+                };
+                if ui.button(label).clicked() {
+                    if asking {
+                        out.requests.push(Request::ForgetRoot(r.clone()));
+                        st.confirm_forget = None;
+                    } else {
+                        st.confirm_forget = Some(r.clone());
+                    }
+                }
+            });
+            ui.add_space(6.0);
+        }
     }
     if let Some(r) = remove {
         out.requests.push(Request::RemoveRoot(r));
@@ -698,11 +746,11 @@ fn info_tab(ui: &mut egui::Ui, st: &mut SettingsUi, store: &mut Store, out: &mut
             ui.spinner();
         } else if let Some((ok, msg)) = &store.meta.ai_note {
             ui.add(
-                egui::Label::new(
-                    egui::RichText::new(msg)
-                        .size(12.0)
-                        .color(if *ok { p.dim } else { p.accent }),
-                )
+                egui::Label::new(egui::RichText::new(msg).size(12.0).color(if *ok {
+                    p.dim
+                } else {
+                    p.accent
+                }))
                 .wrap(),
             );
         }
@@ -785,7 +833,9 @@ fn install_help(ui: &mut egui::Ui, store: &Store, out: &mut Outcome, dim: egui::
             .on_hover_text(manga_readers_room::meta::ai::CLAUDE_INSTALL)
             .clicked()
         {
-            manga_readers_room::meta::ai::open_link(&manga_readers_room::meta::ai::claude_install_url());
+            manga_readers_room::meta::ai::open_link(
+                &manga_readers_room::meta::ai::claude_install_url(),
+            );
         }
         ui.add_space(4.0);
         ui.label(egui::RichText::new("·").color(dim));

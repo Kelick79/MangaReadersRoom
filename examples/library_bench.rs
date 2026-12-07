@@ -26,14 +26,14 @@ fn main() {
     println!("classify each file: {n} in {:.2?}", t.elapsed());
 
     let t = Instant::now();
-    for (p, _) in &found {
+    for (p, _, _) in &found {
         let _ = source::open(p);
     }
     println!("open each book: {:.2?}", t.elapsed());
 
     let t = Instant::now();
     let mut slowest = (std::time::Duration::ZERO, String::new());
-    for (p, _) in found.iter().take(10) {
+    for (p, _, _) in found.iter().take(10) {
         let t1 = Instant::now();
         let _ = library::make_thumbnail(p, 360);
         if t1.elapsed() > slowest.0 {

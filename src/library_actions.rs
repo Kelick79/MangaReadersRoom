@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use manga_readers_room::i18n::{self, t, tf};
 use manga_readers_room::library;
-use manga_readers_room::settings::Store;
+use manga_readers_room::presence::{self, Place};
+use manga_readers_room::settings::{self, Forgotten, Store};
 
 use super::App;
 use crate::library_view;
@@ -26,6 +27,11 @@ enum Fix {
     RemoveRoot(PathBuf),
     AddRoot(PathBuf),
     Unexclude(PathBuf),
+    /// Put back what "기록 지우기" removed.
+    Restore(Box<Forgotten>),
+    Rescan,
+    Relocate(PathBuf),
+    ShowTidy,
 }
 
 const NOTICE_FOR: Duration = Duration::from_secs(10);
@@ -96,6 +102,20 @@ impl App {
             self.notice = None;
             self.apply_fix(&ctx, f);
         }
+        if let Some((missing, relinked)) = self.bg.scan_news.take() {
+            if missing > 0 {
+                let mut text = tf("lib.scan_missing", &[&missing.to_string()]);
+                if relinked > 0 {
+                    text = format!(
+                        "{text} · {}",
+                        tf("lib.scan_relinked", &[&relinked.to_string()])
+                    );
+                }
+                self.notify(text, Some((t("lib.show_tidy"), Fix::ShowTidy)));
+            } else {
+                self.notify(tf("lib.scan_relinked", &[&relinked.to_string()]), None);
+            }
+        }
         let actions = egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ui, |ui| self.lib.ui(ui, &self.store, &mut self.bg, dark))
@@ -128,12 +148,106 @@ impl App {
                 self.bg.rescan(ctx, &self.store);
                 self.changed();
             }
+            Fix::Restore(f) => {
+                self.store.restore(*f);
+                self.changed();
+                self.bg.rescan(ctx, &self.store);
+            }
+            Fix::Rescan => self.bg.rescan(ctx, &self.store),
+            Fix::Relocate(r) => self.relocate(ctx, &r),
+            Fix::ShowTidy => self.lib.show(manga_readers_room::shelf::Shelf::Tidy),
         }
     }
 
-    fn lib_action(&mut self, ctx: &egui::Context, action: library_view::Action) {
+    /// A book that cannot be opened right now says why (drive unplugged, folder gone,
+    /// book gone) instead of failing. Returns true when it cannot be opened.
+    fn unavailable(&mut self, p: &Path) -> bool {
+        let root = self.store.roots.iter().find(|r| p.starts_with(r)).cloned();
+        let mut place = self.store.place_of(p);
+        if place.is_none() && !library::book_exists(p) {
+            // not there: is the drive (or library folder) gone, or only the book?
+            if let Some(dir) = root.clone().or_else(|| p.parent().map(Path::to_path_buf)) {
+                let serial = self.store.root_serials.get(&Store::key(&dir)).copied();
+                let st = presence::place(&dir, serial);
+                if st != Place::Online {
+                    let key = if root.is_some() {
+                        dir
+                    } else {
+                        presence::mount_point(&dir).unwrap_or(dir)
+                    };
+                    self.store.places.insert(key, st);
+                    self.changed();
+                    place = Some(st);
+                }
+            }
+        }
+        let where_ = root
+            .as_deref()
+            .or(p.parent())
+            .map(|d| d.display().to_string())
+            .unwrap_or_default();
+        match place {
+            Some(Place::Unplugged) => {
+                self.notify(
+                    tf("lib.open_unplugged", &[&where_]),
+                    Some((t("lib.rescan"), Fix::Rescan)),
+                );
+                true
+            }
+            Some(Place::FolderGone) => {
+                let fix = root.map(|r| (t("lib.relocate"), Fix::Relocate(r)));
+                self.notify(tf("lib.open_folder_gone", &[&where_]), fix);
+                true
+            }
+            _ if !library::book_exists(p) => {
+                let now = settings::now_secs();
+                for e in &mut self.store.entries {
+                    if e.path == p && e.missing == 0 {
+                        e.missing = now;
+                    }
+                }
+                self.changed();
+                self.notify(
+                    t("lib.open_missing").to_string(),
+                    Some((t("lib.show_tidy"), Fix::ShowTidy)),
+                );
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// "위치 바꾸기": the reader shows where a library folder is now; every record follows.
+    fn relocate(&mut self, ctx: &egui::Context, old: &Path) {
+        let mut dialog = rfd::FileDialog::new();
+        if let Some(d) = old.ancestors().skip(1).find(|d| d.is_dir()) {
+            dialog = dialog.set_directory(d);
+        }
+        let Some(new) = dialog.pick_folder() else {
+            return;
+        };
+        if new == old {
+            return;
+        }
+        let moved = self.store.rebase(old, &new);
+        self.store.places.remove(&new);
+        self.bg.move_covers(&moved);
+        self.bg.rescan(ctx, &self.store);
+        self.changed();
+        self.notify(
+            tf(
+                "lib.relocated",
+                &[&folder_name(&new), &moved.len().to_string()],
+            ),
+            None,
+        );
+    }
+
+    pub(super) fn lib_action(&mut self, ctx: &egui::Context, action: library_view::Action) {
         use library_view::Action as A;
         match action {
+            A::Open(p) if self.unavailable(&p) => {}
+            A::OpenAt(p, ..) if self.unavailable(&p) => {}
             A::Open(p) => self.open(&p),
             A::OpenAt(p, page, offset) => {
                 self.jump = Some((page, offset));
@@ -252,6 +366,27 @@ impl App {
                 self.store.library_ui = u;
                 self.dirty = true;
             }
+            A::Forget(books) => {
+                let set: std::collections::HashSet<PathBuf> = books.into_iter().collect();
+                let f = self.store.forget(&|p| set.contains(p), None);
+                self.changed();
+                self.notify(
+                    tf("lib.forgotten", &[&f.entries.len().to_string()]),
+                    Some((t("lib.undo"), Fix::Restore(Box::new(f)))),
+                );
+            }
+            A::ForgetRoot(root) => {
+                let f = self.store.forget(&|p| p.starts_with(&root), Some(&root));
+                self.changed();
+                self.notify(
+                    tf(
+                        "lib.root_forgotten",
+                        &[&folder_name(&root), &f.entries.len().to_string()],
+                    ),
+                    Some((t("lib.undo"), Fix::Restore(Box::new(f)))),
+                );
+            }
+            A::Relocate(root) => self.relocate(ctx, &root),
         }
     }
 
@@ -286,6 +421,7 @@ impl App {
 
     fn remove_root(&mut self, r: &Path, with_undo: bool) {
         self.store.roots.retain(|x| x != r);
+        self.store.places.remove(r);
         // Books under that folder leave the shelf; their reading state is kept.
         self.store.entries.retain(|e| !e.path.starts_with(r));
         self.changed();
