@@ -164,6 +164,8 @@ Source: "..\..\target\release\pdfium.dll"; DestDir: "{app}"; Flags: ignoreversio
 Source: "..\..\target\release\pdfium-licenses.txt"; DestDir: "{app}"; Flags: ignoreversion
 ; the library's line icons are drawn from Lucide (ISC licence)
 Source: "..\icons\Lucide-LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
+Source: "..\..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 ; RIDIBatang, the default serif for novels (OFL 1.1; fetched by CI, see packaging/fetch-font.ps1)
 Source: "..\..\target\release\fonts\*"; DestDir: "{app}\fonts"; Flags: ignoreversion skipifsourcedoesntexist
 

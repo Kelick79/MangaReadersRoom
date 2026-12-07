@@ -155,6 +155,15 @@ Microsoft Store packaging is described in [docs/STORE.md](docs/STORE.md).
   description and feature bullets for README, releases and the Store.
   Update both with every release.
 
+## Licence
+
+Manga Readers Room is proprietary, source-available software: © 2026
+Kelick - Directed by Human, all rights reserved. You may read the source, but
+copying it, building it for distribution, or publishing builds or store
+listings needs written permission. See [LICENSE](LICENSE). Third-party
+components keep their own licences: see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
 ## Credits
 
 - Novels are set in **RIDIBatang** (리디바탕) by RIDI Corporation,
