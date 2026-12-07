@@ -25,6 +25,34 @@ pub struct Cli {
     pub path: PathBuf,
 }
 
+/// Official install pages (checked 2026-12-07).
+pub const CLAUDE_INSTALL: &str = "https://code.claude.com/docs/en/setup";
+pub const CODEX_INSTALL: &str = "https://developers.openai.com/codex/cli/";
+
+/// Claude Code's setup page in the UI language when it has one.
+pub fn claude_install_url() -> String {
+    match crate::i18n::current().code {
+        c @ ("ko" | "ja") => CLAUDE_INSTALL.replace("/en/", &format!("/{c}/")),
+        _ => CLAUDE_INSTALL.to_string(),
+    }
+}
+
+/// Open a web page in the default browser, without a console window.
+pub fn open_link(url: &str) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", url])
+            .creation_flags(0x0800_0000)
+            .spawn();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = Command::new("xdg-open").arg(url).spawn();
+    }
+}
+
 /// Look for the CLIs on PATH (and where their installers usually put them).
 pub fn detect() -> Vec<Cli> {
     let mut out = Vec::new();

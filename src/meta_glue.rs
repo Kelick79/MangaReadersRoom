@@ -35,6 +35,8 @@ pub struct MetaRun {
     detect_rx: Option<Receiver<Vec<Cli>>>,
     check_rx: Option<Receiver<Result<Duration, String>>>,
     sent_ai: Option<(Option<Cli>, String, u32)>,
+    /// The user pressed "check again": say what was found.
+    redetect: bool,
 }
 
 impl App {
@@ -57,7 +59,15 @@ impl App {
             self.store.meta.clis = found.iter().map(|c| c.kind).collect();
             self.meta.clis = found;
             self.meta.detect_rx = None;
-            if self.store.meta.clis.is_empty() && self.store.meta_prefs.ai {
+            self.store.meta.detecting = false;
+            if std::mem::take(&mut self.meta.redetect) {
+                self.store.meta.ai_note = Some(if self.store.meta.clis.is_empty() {
+                    (false, t("meta.cli_still_none").to_string())
+                } else {
+                    let names: Vec<_> = self.store.meta.clis.iter().map(|c| c.name()).collect();
+                    (true, tf("set.info.ai_found", &[&names.join(", ")]))
+                });
+            } else if self.store.meta.clis.is_empty() && self.store.meta_prefs.ai {
                 self.store.meta.ai_note = Some((false, t("meta.ai_missing").to_string()));
             }
         }
@@ -432,6 +442,14 @@ impl App {
                 self.meta.round = 0;
                 self.store.touch();
                 self.store.meta.save();
+            }
+            R::MetaRedetect => {
+                if self.meta.detect_rx.is_none() {
+                    self.meta.redetect = true;
+                    self.store.meta.detecting = true;
+                    self.store.meta.ai_note = None;
+                    self.meta_start(ctx);
+                }
             }
             R::MetaCheckAi => {
                 self.store.meta.checking = true;

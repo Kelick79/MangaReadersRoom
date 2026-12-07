@@ -52,6 +52,7 @@ pub enum Request {
     MetaClearAll,
     /// Look for the AI CLIs again and run a tiny test call.
     MetaCheckAi,
+    MetaRedetect,
     /// The online/AI switches or the CLI changed.
     MetaPrefsChanged,
 }
@@ -623,9 +624,12 @@ fn info_tab(ui: &mut egui::Ui, st: &mut SettingsUi, store: &mut Store, out: &mut
     };
     let row_top = ui.cursor().top();
     ui_kit::row(ui, t("set.info.ai"), Some(&desc), |ui| {
-        ui.add_enabled_ui(!found.is_empty(), |ui| {
+        if found.is_empty() {
+            // Shown off while there is nothing to run; the saved choice stays.
+            ui.add_enabled_ui(false, |ui| ui_kit::switch(ui, &mut false));
+        } else {
             ui_kit::switch(ui, &mut store.meta_prefs.ai);
-        });
+        }
     });
     if flash {
         let r = egui::Rect::from_min_max(
@@ -638,6 +642,9 @@ fn info_tab(ui: &mut egui::Ui, st: &mut SettingsUi, store: &mut Store, out: &mut
             egui::Stroke::new(2.0, p.accent),
             egui::StrokeKind::Outside,
         );
+    }
+    if found.is_empty() {
+        install_help(ui, store, out, p.dim);
     }
     if found.len() > 1 || store.meta_prefs.cli.is_some() {
         ui_kit::row(ui, t("set.info.cli"), None, |ui| {
@@ -765,4 +772,45 @@ fn info_tab(ui: &mut egui::Ui, st: &mut SettingsUi, store: &mut Store, out: &mut
         out.changed = true;
         out.requests.push(Request::MetaPrefsChanged);
     }
+}
+
+/// No CLI on this PC: say what the AI option needs and where to get it.
+fn install_help(ui: &mut egui::Ui, store: &Store, out: &mut Outcome, dim: egui::Color32) {
+    ui.add(
+        egui::Label::new(
+            egui::RichText::new(t("set.info.install_intro"))
+                .size(12.0)
+                .color(dim),
+        )
+        .wrap(),
+    );
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .link(t("set.info.install_claude"))
+            .on_hover_text(manga_readers_room::meta::ai::CLAUDE_INSTALL)
+            .clicked()
+        {
+            manga_readers_room::meta::ai::open_link(&manga_readers_room::meta::ai::claude_install_url());
+        }
+        ui.add_space(4.0);
+        ui.label(egui::RichText::new("·").color(dim));
+        ui.add_space(4.0);
+        if ui
+            .link(t("set.info.install_codex"))
+            .on_hover_text(manga_readers_room::meta::ai::CODEX_INSTALL)
+            .clicked()
+        {
+            manga_readers_room::meta::ai::open_link(manga_readers_room::meta::ai::CODEX_INSTALL);
+        }
+        ui.add_space(8.0);
+        ui.add_enabled_ui(!store.meta.detecting, |ui| {
+            if ui.button(t("set.info.redetect")).clicked() {
+                out.requests.push(Request::MetaRedetect);
+            }
+        });
+        if store.meta.detecting {
+            ui.spinner();
+        }
+    });
+    ui.add_space(4.0);
 }

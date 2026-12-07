@@ -34,7 +34,8 @@ Your series learn what they are.
   cheapest model by default (Claude "haiku", Codex "gpt-6-luna"), with a
   daily call limit, and both are changeable. A new **AI book info** tab sits
   near the top of Settings, with a connection test; the ✨ button on a
-  series opens it.
+  series opens it. If neither tool is installed, the tab links to their
+  official install pages and a "Check again" button finds them afterwards.
 - **Reading direction from the country of origin.** A Japanese series opens
   right-to-left and a Korean, Chinese or Western one left-to-right, unless
   you already chose a direction for it. Can be turned off.

@@ -320,6 +320,9 @@ pub struct MetaStore {
     /// An AI connection check is running.
     #[serde(skip)]
     pub checking: bool,
+    /// Looking for the CLIs again after "check again".
+    #[serde(skip)]
+    pub detecting: bool,
     #[serde(skip)]
     path: PathBuf,
 }
