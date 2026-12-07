@@ -320,6 +320,12 @@ pub struct Store {
     pub volume_order: HashMap<String, Vec<PathBuf>>,
     #[serde(default)]
     pub library_ui: LibraryUi,
+    /// "AI Smart 도서 정보" switches.
+    #[serde(default)]
+    pub meta_prefs: crate::meta::MetaPrefs,
+    /// Looked-up series information (its own file, `metadata.json`).
+    #[serde(skip)]
+    pub meta: crate::meta::MetaStore,
     /// Bumped on every change, so views can cache what they compute from the library.
     #[serde(skip)]
     pub rev: u64,
@@ -338,6 +344,7 @@ impl Store {
                 sharpen: DEFAULT_SHARPEN,
                 ..Default::default()
             });
+        s.meta = crate::meta::MetaStore::load(&data_dir());
         s.path = path;
         // names are re-read on every start, so better naming rules apply to old libraries
         for e in &mut s.entries {
@@ -502,6 +509,11 @@ impl Store {
             opts.cover_alone = s.cover_alone;
             fit = s.fit.unwrap_or(fit);
             src = PrefSource::Series;
+        } else if self.meta_prefs.auto_direction
+            && let Some(rtl) = self.meta.rtl_for(&self.series_key(book))
+        {
+            // the work's country of origin: Japanese right to left, others left to right
+            opts.rtl = rtl;
         }
         if let Some(b) = saved {
             opts.forced_single = b.layout.forced_single.clone();

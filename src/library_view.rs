@@ -19,6 +19,10 @@ use manga_readers_room::settings::{self, LibraryUi, Store, UiTheme};
 use manga_readers_room::shelf::{self, Format, Index, Item, Note, Page, Query, Shelf, Sort};
 use manga_readers_room::source;
 
+#[path = "meta_view.rs"]
+mod meta_view;
+pub use meta_view::MetaAct;
+
 // ---------------------------------------------------------------------------------------
 // Look
 
@@ -512,6 +516,8 @@ pub enum Action {
     Reveal(PathBuf),
     RemoveBookmark(usize),
     SaveUi(LibraryUi),
+    /// Book information (AI Smart 도서 정보).
+    Meta(MetaAct),
 }
 
 /// A cover being dragged to a new place (보기 예약, volumes of a series).
@@ -540,6 +546,10 @@ pub struct LibraryView {
     merge: Option<MergeDialog>,
     ui_state: LibraryUi,
     ui_loaded: bool,
+    /// The book information window, when open.
+    info: Option<meta_view::InfoWin>,
+    /// (library rev, series without information) for the offer card.
+    offer_count: (u64, usize),
 }
 
 impl LibraryView {
@@ -555,6 +565,8 @@ impl LibraryView {
             merge: None,
             ui_state: LibraryUi::default(),
             ui_loaded: false,
+            info: None,
+            offer_count: (u64::MAX, 0),
         }
     }
 
@@ -651,6 +663,7 @@ impl LibraryView {
                             .inner_margin(egui::Margin::symmetric(16, 10)),
                     )
                     .show(ui, |ui| {
+                        Self::meta_footer(ui, store, l);
                         if bg.scanning {
                             ui.horizontal(|ui| {
                                 ui.spinner();
@@ -711,7 +724,12 @@ impl LibraryView {
             nav(self, ui, Shelf::Bookmarks, t("lib.bookmarks"));
             nav(self, ui, Shelf::Recent, t("lib.recent"));
             nav(self, ui, Shelf::NewVolumes, t("lib.new_volumes"));
+            if self.index.count(&Shelf::Review) > 0 {
+                nav(self, ui, Shelf::Review, t("lib.review"));
+            }
         }
+
+        self.meta_sidebar(ui, l);
 
         if self.fold(ui, "folders", t("lib.folders"), l) {
             let folders = self.index.folders.clone();
@@ -890,6 +908,7 @@ impl LibraryView {
                             self.bookmarks(ui, store, bg, l, out);
                             return;
                         }
+                        self.meta_offer(ui, store, l, out);
                         self.title_row(ui, store, l, out);
                         if !self.page.reading.is_empty() || !self.page.up_next.is_empty() {
                             self.continue_row(ui, store, bg, l, out);
@@ -1152,6 +1171,15 @@ impl LibraryView {
                     }
                 }
             });
+            if let Some(&first) = books.first() {
+                let e = &store.entries[first];
+                let name = if e.series.is_empty() {
+                    e.title.clone()
+                } else {
+                    e.series.clone()
+                };
+                self.meta_strip(ui, store, &group, &name, l, out);
+            }
             if self.page.reorderable {
                 ui.label(
                     egui::RichText::new(t("lib.drag_volumes"))
@@ -1173,6 +1201,7 @@ impl LibraryView {
             Shelf::Recent => (t("lib.recent"), t("lib.recent_sub")),
             Shelf::NewVolumes => (t("lib.new_volumes"), t("lib.new_volumes_sub")),
             Shelf::Tidy => (t("lib.tidy"), t("lib.tidy_sub")),
+            Shelf::Review => (t("lib.review"), t("lib.review_sub")),
             Shelf::Folder(_) => ("", ""),
         };
         let folder_name;
@@ -1539,6 +1568,24 @@ impl LibraryView {
                         ui.close();
                     }
                     ui.separator();
+                    let mut groups: Vec<String> = targets
+                        .iter()
+                        .filter_map(|p| store.entries.iter().find(|b| &b.path == p))
+                        .map(|b| b.group.clone())
+                        .collect();
+                    groups.sort();
+                    groups.dedup();
+                    if groups.len() == 1 && ui.button(format!("ⓘ {}", t("meta.info"))).clicked() {
+                        let name = if e.series.is_empty() {
+                            e.title.clone()
+                        } else {
+                            e.series.clone()
+                        };
+                        self.info = Some(meta_view::InfoWin::new(store, &groups[0], &name));
+                        ui.close();
+                    }
+                    Self::meta_menu(ui, groups, out);
+                    ui.separator();
                     if hidden_view {
                         if ui.button(t("lib.unhide")).clicked() {
                             out.push(Action::Hide(targets.clone(), false));
@@ -1814,6 +1861,7 @@ impl LibraryView {
     // ------------------------------------------------------------------ dialogs
 
     fn dialogs(&mut self, ctx: &egui::Context, store: &Store, l: &Look, out: &mut Vec<Action>) {
+        self.meta_window(ctx, store, l, out);
         if let Some(m) = &mut self.merge {
             let mut open = true;
             let mut done = false;
