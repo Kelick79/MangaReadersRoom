@@ -35,6 +35,16 @@ Adding PDFs no longer freezes the window.
   reading size, and all covers are reduced faster: about a third less time
   per cover.
 
+## [0.3.3] - 2026-12-07
+
+### Fixed
+- **"Open with Manga Readers Room" on a series folder** (a folder of volume
+  ZIPs, sub-folders, TXT or PDF files) no longer says "No images found". A
+  folder with pictures directly in it still opens as a book; any other folder
+  joins the library, with Undo, and the library shows it. A folder that holds
+  a single series opens that series. Downloads, Desktop, Documents and drive
+  roots are not added without asking.
+
 ## [0.3.2] - 2026-12-07
 
 The novel font is really in the box.
