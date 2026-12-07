@@ -15,7 +15,7 @@ is saved on every page. Nothing extra to install, nothing left behind.
 - [Feature tour with screenshots](docs/index.html): open it in a browser, or
   serve the `docs/` folder with GitHub Pages
 
-## Features (v0.3.5)
+## Features (v0.3.6)
 
 - **Japanese manga mode**: right-to-left, two-page spreads, cover alone.
   Wide pages are shown alone automatically; one key fixes pairs that are

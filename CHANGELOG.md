@@ -12,7 +12,7 @@ version adds features and a patch version polishes them.
 Planned next: book information (titles, authors, genres) from public
 sources with optional AI help, automatic two-page pairing suggestions.
 
-## [0.3.5] - 2026-12-07
+## [0.3.6] - 2026-12-07
 
 Novels: readable text with every font, a real font menu, calmer spacing.
 

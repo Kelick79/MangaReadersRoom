@@ -8,7 +8,7 @@ release adds or changes something a reader would notice.
   internal id: exe, data folder, repository, Store identity)
 - **Publisher / author:** Kelick - Directed by Human
 - **Category (Store):** Books & reference
-- **Last updated for:** v0.3.5
+- **Last updated for:** v0.3.6
 
 ## Tagline (max 80 characters)
 
