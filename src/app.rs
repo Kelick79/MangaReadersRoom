@@ -19,6 +19,8 @@ use crate::library_view::{self, Background, LibraryView};
 
 #[path = "library_actions.rs"]
 mod library_actions;
+#[path = "meta_glue.rs"]
+mod meta_glue;
 use crate::settings_view::{self, SettingsUi};
 use crate::text_view::{self, TextBook};
 use crate::ui_kit;
@@ -53,6 +55,13 @@ struct Book {
     pref: PrefSource,
     /// Page-turn animation: start time and slide direction.
     anim: Option<(Instant, f32)>,
+    /// Scroll mode: how far the top of the window is below the top of `page`, in points.
+    scroll: f32,
+    /// Scroll mode: the furthest the window can be scrolled within the last page.
+    scroll_max_last: f32,
+    /// Look at the first page sizes once and switch a webtoon to scroll mode (only when
+    /// neither the series nor the book has a layout of its own).
+    detect_webtoon: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -68,7 +77,7 @@ pub struct App {
     book: Option<Book>,
     text: Option<TextBook>,
     /// Font settings the reading font was last installed for.
-    font_for: Option<(TextFont, Option<PathBuf>)>,
+    font_for: Option<(TextFont, Option<PathBuf>, u32)>,
     font_name: String,
     last_title: String,
     filters: Filters,
@@ -99,6 +108,8 @@ pub struct App {
     settings: SettingsUi,
     show_help: bool,
     pointer_moved: Instant,
+    /// Book information lookups (AI Smart 도서 정보).
+    meta: meta_glue::MetaRun,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -114,6 +125,7 @@ impl App {
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         let rs = cc.wgpu_render_state.clone().ok_or(t("err.no_gpu"))?;
         PageRenderer::install(&rs);
+        text_view::install_ui_fonts(&cc.egui_ctx);
         let max_dim = rs.device.limits().max_texture_dimension_2d;
         let ctx = cc.egui_ctx.clone();
         let decoder = Decoder::new(max_dim, move || ctx.request_repaint());
@@ -165,9 +177,16 @@ impl App {
             settings: SettingsUi::default(),
             show_help: false,
             pointer_moved: Instant::now(),
+            meta: Default::default(),
         };
+        app.meta_start(&cc.egui_ctx);
         if let Some(p) = initial {
-            app.open(&p);
+            if p.is_dir() {
+                // same rule as dropping a folder: a series folder goes to the library
+                app.dropped(&cc.egui_ctx, &p);
+            } else {
+                app.open(&p);
+            }
         } else if app.store.view.startup == Startup::LastBook
             && let Some(p) = app.last_book()
         {
@@ -217,12 +236,14 @@ impl App {
         match source::open(path) {
             Ok((src, start)) if !src.is_empty() => {
                 let src: Arc<dyn PageSource> = Arc::from(src);
-                let kind = if src.is_text_book() {
-                    Kind::Novel
-                } else {
-                    Kind::Comic
-                };
-                self.store.remember(src.id(), kind);
+                // Whether a new PDF is really a text book is checked in the background,
+                // so opening never waits on it.
+                self.store.remember(src.id(), Kind::Comic);
+                if source::has_ext(&src.id().to_string_lossy(), source::PDF_EXTS)
+                    && !self.store.pdf_checked.contains(src.id())
+                {
+                    self.bg.check_pdfs(vec![src.id().to_path_buf()]);
+                }
                 let key = Store::key(src.id());
                 let saved_page = self.store.books.get(&key).map(|b| b.page);
                 let (mut opts, fit, pref) = self.store.resolve_view(src.id());
@@ -270,6 +291,9 @@ impl App {
                     pan_to: Some(PanTo::Start),
                     pref,
                     anim: None,
+                    scroll: 0.0,
+                    scroll_max_last: 0.0,
+                    detect_webtoon: pref == PrefSource::Default,
                 });
                 self.error = None;
                 self.dirty = true;
@@ -358,6 +382,15 @@ impl App {
             }
         }
         if relayout && let Some(b) = &mut self.book {
+            if b.detect_webtoon
+                && let Some(webtoon) = looks_like_webtoon(&b.sizes)
+            {
+                b.detect_webtoon = false;
+                if webtoon {
+                    b.opts.mode = ViewMode::Scroll;
+                    b.scroll = 0.0;
+                }
+            }
             b.layout = Layout::compute(&b.sizes, &b.opts);
         }
     }
@@ -418,6 +451,7 @@ impl App {
         let p = b.layout.step(b.page, delta);
         if p != b.page {
             b.page = p;
+            b.scroll = 0.0;
             b.pan_to = Some(if delta > 0 { PanTo::Start } else { PanTo::End });
             if self.store.view.page_turn_anim {
                 // The new spread slides in from the side the reader is turning toward.
@@ -656,6 +690,17 @@ impl App {
     /// Space / wheel on a page taller than the window: scroll first, turn at the edge.
     fn scroll_or_turn(&mut self, dir: isize, step: f32) {
         let Some(b) = &mut self.book else { return };
+        if b.opts.mode == ViewMode::Scroll {
+            let at_end = b.page + 1 >= b.src.len() && b.scroll >= b.scroll_max_last - 0.5;
+            if dir > 0 && at_end {
+                self.past_last_page();
+            } else {
+                b.scroll += dir as f32 * step;
+                self.dirty = true;
+                self.last_turn = Instant::now();
+            }
+            return;
+        }
         let oy = b.overflow.y;
         if oy > 0.5 {
             if dir > 0 && b.pan.y > -oy + 0.5 {
@@ -694,7 +739,12 @@ impl App {
             self.handle_text_input(ctx);
             return;
         }
-        let rtl = self.book.as_ref().map(|b| b.opts.rtl).unwrap_or(false);
+        // A vertical strip has no reading direction: arrows always mean down/up.
+        let rtl = self
+            .book
+            .as_ref()
+            .map(|b| b.opts.rtl && b.opts.mode != ViewMode::Scroll)
+            .unwrap_or(false);
         // In RTL books the "next" arrow points left, like turning a real manga page.
         let (left, right) = if rtl { (1, -1) } else { (-1, 1) };
         let mut nav = 0isize;
@@ -812,12 +862,12 @@ impl App {
             Action::First => self.go_to(0),
             Action::Last => self.go_to(usize::MAX),
             Action::ToggleDouble => self.update_layout(|o, _, _, _| {
-                o.mode = if o.mode == ViewMode::Double {
-                    ViewMode::Single
-                } else {
-                    ViewMode::Double
+                o.mode = match o.mode {
+                    ViewMode::Double => ViewMode::Single,
+                    ViewMode::Single | ViewMode::Scroll => ViewMode::Double,
                 }
             }),
+            Action::SetMode(m) => self.update_layout(|o, _, _, _| o.mode = m),
             Action::ToggleRtl => self.update_layout(|o, _, _, _| o.rtl = !o.rtl),
             Action::ToggleCover => self.update_layout(|o, _, _, _| o.cover_alone = !o.cover_alone),
             // One key for "the pairs are off by one": on the first spread that is the
@@ -1028,7 +1078,6 @@ impl App {
         let before = self.store.text_style.clone();
         let mut toc = false;
         let marked = self.bookmark_here().is_some();
-        let font_name = self.font_name.clone();
         // both the centre and the right zone edit the style
         let style = std::cell::RefCell::new(self.store.text_style.clone());
         ui_kit::three_zones(
@@ -1072,14 +1121,7 @@ impl App {
                     &[(false, t("view.single")), (true, t("view.double"))],
                 );
                 ui.add_space(6.0);
-                ui_kit::segmented(
-                    ui,
-                    &mut st.font,
-                    &[
-                        (TextFont::Serif, t("txt.serif")),
-                        (TextFont::Sans, t("txt.sans")),
-                    ],
-                );
+                text_view::font_picker(ui, st, 150.0);
                 ui.add_space(6.0);
                 if ui_kit::ghost_button(ui, "A−").clicked() {
                     st.size = (st.size - 1.0).max(12.0);
@@ -1121,26 +1163,6 @@ impl App {
                     menu_switch(ui, t("txt.two_page"), &mut st.two_page, || {});
                     menu_switch(ui, t("txt.justify"), &mut st.justify, || {});
                     menu_switch(ui, t("txt.indent"), &mut st.indent, || {});
-                    ui_kit::section(ui, t("txt.font_file"));
-                    ui.horizontal(|ui| {
-                        if ui
-                            .button(t("txt.font_file"))
-                            .on_hover_text(font_name.as_str())
-                            .clicked()
-                        {
-                            st.custom_font = rfd::FileDialog::new()
-                                .add_filter("font", &["ttf", "otf", "ttc"])
-                                .pick_file();
-                        }
-                        if st.custom_font.is_some()
-                            && ui
-                                .small_button("✕")
-                                .on_hover_text(t("txt.system_font"))
-                                .clicked()
-                        {
-                            st.custom_font = None;
-                        }
-                    });
                     ui.separator();
                     if ui.button(t("txt.defaults")).clicked() {
                         *st = Default::default();
@@ -1189,7 +1211,7 @@ impl App {
     fn draw_text(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let st = self.store.text_style.clone();
-        let want = (st.font, st.custom_font.clone());
+        let want = (st.font, st.custom_font.clone(), st.custom_font_index);
         if self.font_for.as_ref() != Some(&want) {
             self.font_name = text_view::install_font(&ctx, &st);
             self.font_for = Some(want);
@@ -1258,9 +1280,10 @@ impl App {
                     &[
                         (ViewMode::Single, t("view.single")),
                         (ViewMode::Double, t("view.double")),
+                        (ViewMode::Scroll, t("view.scroll")),
                     ],
                 ) {
-                    a2 = Some(Action::ToggleDouble);
+                    a2 = Some(Action::SetMode(mode));
                 }
                 ui.add_space(8.0);
                 if ui_kit::segmented(
@@ -1448,6 +1471,10 @@ impl App {
         if let Some(e) = &self.error {
             ui.colored_label(Color32::LIGHT_RED, e);
         }
+        if book.opts.mode == ViewMode::Scroll {
+            self.draw_scroll(ui, full);
+            return;
+        }
 
         let resp = ui.interact(
             full,
@@ -1629,6 +1656,121 @@ impl App {
 }
 
 impl App {
+    /// Webtoon mode: pages one under another in a column, scrolled with the wheel, keys
+    /// or by dragging. `page` is the page at the top of the window.
+    fn draw_scroll(&mut self, ui: &mut egui::Ui, full: Rect) {
+        let filters = self.filters;
+        let max_dim = self.max_dim as f32;
+        let ppp = ui.ctx().pixels_per_point();
+        let Some(book) = &mut self.book else { return };
+        let n = book.src.len();
+        let resp = ui.interact(
+            full,
+            ui.scope_id().with("scroll"),
+            egui::Sense::click_and_drag(),
+        );
+        // a readable column: the window width, at most about a phone-and-a-half wide
+        let column = (full.width().min(900.0) * book.zoom).min(full.width() * 4.0);
+        let height = |p: usize| {
+            let (w, h) = book.sizes[p].unwrap_or((800, 2000));
+            column * h as f32 / w.max(1) as f32
+        };
+        if book.pan_to.take().is_some() {
+            book.scroll = 0.0;
+        }
+        if resp.dragged() {
+            book.scroll -= resp.drag_delta().y;
+            self.dirty = true;
+            self.last_turn = Instant::now();
+        }
+        // keep `page` the page at the top and `scroll` inside it
+        while book.scroll < 0.0 && book.page > 0 {
+            book.page -= 1;
+            book.scroll += height(book.page);
+        }
+        while book.page + 1 < n && book.scroll >= height(book.page) {
+            book.scroll -= height(book.page);
+            book.page += 1;
+        }
+        book.scroll_max_last = if book.page + 1 >= n {
+            (height(book.page) - full.height()).max(0.0)
+        } else {
+            f32::INFINITY
+        };
+        book.scroll = book.scroll.clamp(0.0, book.scroll_max_last.max(0.0));
+
+        let painter = ui.painter_at(full);
+        let renderer = self.rs.renderer.read();
+        let pr = renderer.callback_resources.get::<PageRenderer>().unwrap();
+        let snap = |v: f32| (v * ppp).round() / ppp;
+        let mut y = full.top() - book.scroll;
+        let mut p = book.page;
+        while p < n && y < full.bottom() {
+            let h = height(p);
+            // one draw call per page: a very tall strip is narrowed to fit the GPU limit
+            let limit = max_dim * 0.98 / ppp;
+            let (w, hh) = if h > limit {
+                (column * limit / h, limit)
+            } else {
+                (column, h)
+            };
+            let x = full.center().x - w / 2.0;
+            let rect = Rect::from_min_max(
+                egui::pos2(snap(x), snap(y)),
+                egui::pos2(snap(x + w), snap(y + hh)),
+            );
+            if let Some(g) = pr.pages.get(&p) {
+                gpu::paint_page(&painter, rect, ppp, p, g, filters);
+            } else {
+                let msg = match &book.failed[p] {
+                    Some(e) => tf("err.read_failed", &[book.src.page_name(p), e]),
+                    None => "…".to_string(),
+                };
+                painter.text(
+                    egui::pos2(
+                        full.center().x,
+                        (y + hh / 2.0).clamp(full.top() + 40.0, full.bottom() - 40.0),
+                    ),
+                    egui::Align2::CENTER_CENTER,
+                    msg,
+                    egui::FontId::proportional(14.0),
+                    Color32::GRAY,
+                );
+            }
+            y += h;
+            p += 1;
+        }
+        drop(renderer);
+        if self.store.view.page_number {
+            let label = format!("{} / {n}", book.page + 1);
+            let galley =
+                painter.layout_no_wrap(label, egui::FontId::proportional(13.0), Color32::WHITE);
+            let pos = egui::pos2(
+                full.center().x - galley.size().x / 2.0,
+                full.bottom() - galley.size().y - 14.0,
+            );
+            painter.rect_filled(
+                Rect::from_min_size(pos, galley.size()).expand2(Vec2::new(9.0, 4.0)),
+                10.0,
+                Color32::from_black_alpha(130),
+            );
+            painter.galley(pos, galley, Color32::WHITE);
+        }
+        if resp.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        }
+        let mut menu_act = None;
+        resp.context_menu(|ui| {
+            if let Some(a) = self.view_menu(ui, true) {
+                menu_act = Some(a);
+                ui.close();
+            }
+        });
+        if let Some(a) = menu_act {
+            self.act(ui.ctx(), a);
+        }
+    }
+
     fn reader(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let text_mode = self.text.is_some();
@@ -1822,6 +1964,7 @@ impl App {
                     let cmd = "xdg-open";
                     let _ = std::process::Command::new(cmd).arg(&dir).spawn();
                 }
+                r => self.meta_request(ctx, &r),
             }
         }
     }
@@ -1897,6 +2040,7 @@ enum Action {
     Library,
     /// Add or remove a bookmark at the current page (B).
     Bookmark,
+    SetMode(ViewMode),
 }
 
 impl eframe::App for App {
@@ -1935,6 +2079,7 @@ impl eframe::App for App {
         if self.bg.pump(&ctx, &mut self.store) {
             self.dirty = true;
         }
+        self.meta_tick(&ctx);
 
         if self.view == View::Library {
             self.library(ui);
@@ -1963,9 +2108,24 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self) {
+        self.meta_exit();
         self.sync_book_state();
         self.store.save_now();
     }
+}
+
+/// Is this a webtoon (pages much taller than wide)? `None` until enough sizes are known.
+fn looks_like_webtoon(sizes: &[Option<(u32, u32)>]) -> Option<bool> {
+    let want = sizes.len().min(6);
+    let known: Vec<(u32, u32)> = sizes.iter().take(12).flatten().copied().collect();
+    if known.len() < want || want == 0 {
+        return None;
+    }
+    let tall = known
+        .iter()
+        .filter(|(w, h)| *h as f32 > *w as f32 * 2.5)
+        .count();
+    Some(tall * 2 > known.len())
 }
 
 fn backdrop_color(b: Backdrop, dark: bool) -> Color32 {

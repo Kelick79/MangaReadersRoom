@@ -51,6 +51,11 @@ pub fn palette(t: TextTheme) -> Palette {
     }
 }
 
+/// Most a word space may grow when justifying, in ems (on top of its own ~0.25-0.3em).
+const WORD_STRETCH: f32 = 0.35;
+/// Most extra letter spacing a justified line may take, in ems.
+const LETTER_STRETCH: f32 = 0.06;
+
 /// Sections for a justified paragraph laid out unjustified as `g`: inner word spaces of
 /// every line but the last get the line's slack as extra letter spacing.
 fn justify_sections(
@@ -60,8 +65,8 @@ fn justify_sections(
     size: f32,
     indent: f32,
     format: &TextFormat,
-// Also returns how wide the widest line-ending space is: egui keeps a line only when its
-// trailing space fits too, so the second layout pass needs that much more room.
+    // Also returns how wide the widest line-ending space is: egui keeps a line only when its
+    // trailing space fits too, so the second layout pass needs that much more room.
 ) -> (Vec<LayoutSection>, f32) {
     let mut trailing = 0.0f32;
     let offs: Vec<usize> = text
@@ -88,7 +93,11 @@ fn justify_sections(
         let first_ink = glyphs.iter().position(|q| !q.chr.is_whitespace());
         let last_ink = glyphs.iter().rposition(|q| !q.chr.is_whitespace());
         let (Some(f), Some(l)) = (first_ink, last_ink) else {
-            push(offs[c.min(offs.len() - 1)], offs[(c + n).min(offs.len() - 1)], 0.0);
+            push(
+                offs[c.min(offs.len() - 1)],
+                offs[(c + n).min(offs.len() - 1)],
+                0.0,
+            );
             c += n;
             continue;
         };
@@ -102,17 +111,27 @@ fn justify_sections(
         if ri == last || slack <= 0.5 {
             push(byte(0), byte(n), 0.0);
         } else if spaces > 0 {
-            let e = slack / spaces as f32;
-            // a nearly empty line would turn into a few words with huge gaps: leave it ragged
-            let e = if e > size * 2.5 { 0.0 } else { e };
+            // Korean books justify mostly in the word spaces, but a space that grows to
+            // twice its width reads as a hole. Cap it, give the letters a hair of the rest
+            // (the 자간 a typesetter would use) and leave what is still left ragged.
+            let ws = (slack / spaces as f32).min(size * WORD_STRETCH);
+            let rest = slack - ws * spaces as f32;
+            let ls = (rest / (l - f) as f32).min(size * LETTER_STRETCH);
             for k in 0..n {
-                let inner = k > f && k < l && glyphs.get(k).is_some_and(|q| q.chr == ' ');
-                push(byte(k), byte(k + 1), if inner { e } else { 0.0 });
+                // epaint puts letter spacing in front of a glyph
+                let e = if k > f && k <= l {
+                    let space = glyphs.get(k).is_some_and(|q| q.chr == ' ');
+                    ls + if space { ws } else { 0.0 }
+                } else {
+                    0.0
+                };
+                push(byte(k), byte(k + 1), e);
             }
         } else if l > f {
             let e = (slack / (l - f) as f32).min(size * 0.5);
-            push(byte(0), byte(l), e);
-            push(byte(l), byte(n), 0.0);
+            push(byte(0), byte(f + 1), 0.0);
+            push(byte(f + 1), byte(l + 1), e);
+            push(byte(l + 1), byte(n), 0.0);
         } else {
             push(byte(0), byte(n), 0.0);
         }
@@ -301,6 +320,183 @@ fn candidates(font: TextFont) -> Vec<(PathBuf, u32)> {
     out
 }
 
+/// A reading font found on this PC, for the font menu.
+pub struct FontChoice {
+    /// The face's own name ("바탕", "游明朝"): font menus show fonts by their names.
+    pub name: &'static str,
+    pub path: PathBuf,
+    pub index: u32,
+    /// Fallback chain for glyphs the face lacks.
+    pub kind: TextFont,
+}
+
+/// Well-regarded reading faces, by file name. Only those that are installed are offered.
+#[rustfmt::skip]
+const KNOWN_FONTS: &[(&str, &str, u32, TextFont)] = &[
+    // Korean serif (명조/바탕)
+    ("바탕", "batang.ttc", 0, TextFont::Serif),
+    ("나눔명조", "NanumMyeongjo.ttf", 0, TextFont::Serif),
+    ("본명조 (Noto Serif KR)", "NotoSerifKR-Regular.otf", 0, TextFont::Serif),
+    ("본명조 (Noto Serif KR)", "NotoSerifKR-Regular.ttf", 0, TextFont::Serif),
+    ("본명조 (Noto Serif KR)", "NotoSerifKR-VariableFont_wght.ttf", 0, TextFont::Serif),
+    ("본명조 (Noto Serif CJK)", "NotoSerifCJK-Regular.ttc", 1, TextFont::Serif),
+    ("마루 부리", "MaruBuri-Regular.ttf", 0, TextFont::Serif),
+    ("마루 부리", "MaruBuri-Regular.otf", 0, TextFont::Serif),
+    ("KoPub월드바탕", "KoPubWorld Batang Medium.ttf", 0, TextFont::Serif),
+    ("KoPub월드바탕", "KoPubWorldBatangMedium.ttf", 0, TextFont::Serif),
+    // Japanese serif (明朝)
+    ("游明朝", "yumin.ttf", 0, TextFont::Serif),
+    ("ＭＳ 明朝", "msmincho.ttc", 0, TextFont::Serif),
+    ("Noto Serif JP", "NotoSerifJP-Regular.otf", 0, TextFont::Serif),
+    ("Noto Serif JP", "NotoSerifJP-Regular.ttf", 0, TextFont::Serif),
+    // Korean sans (고딕)
+    ("맑은 고딕", "malgun.ttf", 0, TextFont::Sans),
+    ("나눔고딕", "NanumGothic.ttf", 0, TextFont::Sans),
+    ("나눔바른고딕", "NanumBarunGothic.ttf", 0, TextFont::Sans),
+    ("Pretendard", "Pretendard-Regular.otf", 0, TextFont::Sans),
+    ("Pretendard", "Pretendard-Regular.ttf", 0, TextFont::Sans),
+    ("본고딕 (Noto Sans KR)", "NotoSansKR-Regular.otf", 0, TextFont::Sans),
+    ("본고딕 (Noto Sans KR)", "NotoSansKR-Regular.ttf", 0, TextFont::Sans),
+    ("본고딕 (Noto Sans KR)", "NotoSansKR-VariableFont_wght.ttf", 0, TextFont::Sans),
+    ("본고딕 (Noto Sans CJK)", "NotoSansCJK-Regular.ttc", 1, TextFont::Sans),
+    // Japanese sans (ゴシック)
+    ("游ゴシック", "YuGothR.ttc", 0, TextFont::Sans),
+    ("メイリオ", "meiryo.ttc", 0, TextFont::Sans),
+    ("Noto Sans JP", "NotoSansJP-Regular.otf", 0, TextFont::Sans),
+];
+
+fn font_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        dirs.push(PathBuf::from(local).join("Microsoft/Windows/Fonts"));
+    }
+    dirs.push(PathBuf::from("C:/Windows/Fonts"));
+    for d in [
+        "/usr/share/fonts/truetype/nanum",
+        "/usr/share/fonts/opentype/noto",
+        "/Library/Fonts",
+    ] {
+        dirs.push(PathBuf::from(d));
+    }
+    dirs
+}
+
+/// Installed reading fonts, looked up once (a few file-exists checks).
+pub fn installed_fonts() -> &'static [FontChoice] {
+    static LIST: std::sync::OnceLock<Vec<FontChoice>> = std::sync::OnceLock::new();
+    LIST.get_or_init(|| {
+        let dirs = font_dirs();
+        let mut out: Vec<FontChoice> = Vec::new();
+        for &(name, file, index, kind) in KNOWN_FONTS {
+            if out.iter().any(|c| c.name == name) {
+                continue;
+            }
+            if let Some(path) = dirs.iter().map(|d| d.join(file)).find(|p| p.exists()) {
+                out.push(FontChoice {
+                    name,
+                    path,
+                    index,
+                    kind,
+                });
+            }
+        }
+        out
+    })
+}
+
+/// Font menu for the novel bar and the settings window: the two built-in choices, the
+/// reading fonts installed on this PC, and any font file.
+pub fn font_picker(ui: &mut egui::Ui, st: &mut TextStyle, width: f32) {
+    use manga_readers_room::i18n::t;
+    let serif = if bundled_serif().is_some() {
+        format!("{} · {}", t("txt.serif"), t("txt.font.ridi"))
+    } else {
+        t("txt.serif").to_string()
+    };
+    let sans = t("txt.sans").to_string();
+    let fonts = installed_fonts();
+    let current = match &st.custom_font {
+        None if st.font == TextFont::Serif => serif.clone(),
+        None => sans.clone(),
+        Some(p) => fonts
+            .iter()
+            .find(|c| &c.path == p && c.index == st.custom_font_index)
+            .map(|c| c.name.to_string())
+            .or_else(|| p.file_stem().map(|n| n.to_string_lossy().into_owned()))
+            .unwrap_or_default(),
+    };
+    egui::ComboBox::from_id_salt("mrr-text-font")
+        .width(width)
+        .selected_text(current)
+        .height(420.0)
+        .show_ui(ui, |ui| {
+            for (kind, label) in [(TextFont::Serif, &serif), (TextFont::Sans, &sans)] {
+                let on = st.custom_font.is_none() && st.font == kind;
+                if ui.selectable_label(on, label.as_str()).clicked() {
+                    st.font = kind;
+                    st.custom_font = None;
+                    st.custom_font_index = 0;
+                }
+            }
+            if !fonts.is_empty() {
+                ui.separator();
+            }
+            for c in fonts {
+                let on =
+                    st.custom_font.as_ref() == Some(&c.path) && st.custom_font_index == c.index;
+                if ui.selectable_label(on, c.name).clicked() {
+                    st.font = c.kind;
+                    st.custom_font = Some(c.path.clone());
+                    st.custom_font_index = c.index;
+                }
+            }
+            ui.separator();
+            if ui.selectable_label(false, t("txt.font.other")).clicked()
+                && let Some(p) = rfd::FileDialog::new()
+                    .add_filter("font", &["ttf", "otf", "ttc"])
+                    .pick_file()
+            {
+                st.custom_font = Some(p);
+                st.custom_font_index = 0;
+            }
+        });
+}
+
+/// Rename a font's embedded-bitmap tables (EBDT/EBLC/EBSC and Apple's bdat/bloc) so they
+/// are not found. epaint draws any glyph that has a bitmap strike as a colour glyph, in
+/// white and without the text colour: Windows' Batang carries strikes for body sizes, so
+/// its text vanished on light paper. The outlines are always there and look better anyway.
+/// Works on single fonts and collections; anything malformed is left as it is.
+fn hide_bitmap_strikes(bytes: &mut [u8]) {
+    let u32_at = |b: &[u8], o: usize| -> Option<usize> {
+        b.get(o..o + 4)
+            .map(|s| u32::from_be_bytes([s[0], s[1], s[2], s[3]]) as usize)
+    };
+    let mut faces = vec![0usize];
+    if bytes.starts_with(b"ttcf") {
+        let n = u32_at(bytes, 8).unwrap_or(0).min(256);
+        faces = (0..n).filter_map(|i| u32_at(bytes, 12 + 4 * i)).collect();
+    }
+    for face in faces {
+        let Some(n) = bytes.get(face + 4..face + 6) else {
+            continue;
+        };
+        let n = u16::from_be_bytes([n[0], n[1]]) as usize;
+        for i in 0..n {
+            let at = face + 12 + 16 * i;
+            let Some(tag) = bytes.get_mut(at..at + 4) else {
+                break;
+            };
+            // only the last letter changes, so the directory stays sorted
+            match &*tag {
+                b"EBDT" | b"EBLC" | b"EBSC" => tag[3] = tag[3].to_ascii_lowercase(),
+                b"bdat" | b"bloc" => tag[3] = tag[3].to_ascii_uppercase(),
+                _ => {}
+            }
+        }
+    }
+}
+
 /// Install the reading font as its own family, in front of egui's default fonts.
 /// Loads from the system's font folder: nothing is bundled with the app.
 /// Returns a description of the font in use.
@@ -313,6 +509,8 @@ pub fn install_font(ctx: &egui::Context, style: &TextStyle) -> String {
     let mut try_load = |path: &Path, index: u32, defs: &mut FontDefinitions| -> bool {
         match std::fs::read(path) {
             Ok(bytes) => {
+                let mut bytes = bytes;
+                hide_bitmap_strikes(&mut bytes);
                 let mut fd = FontData::from_owned(bytes);
                 fd.index = index;
                 let name = format!("{BODY}:{}", path.display());
@@ -324,7 +522,7 @@ pub fn install_font(ctx: &egui::Context, style: &TextStyle) -> String {
         }
     };
     if let Some(p) = &style.custom_font
-        && try_load(p, 0, &mut defs)
+        && try_load(p, style.custom_font_index, &mut defs)
     {
         used = p
             .file_name()
@@ -344,8 +542,41 @@ pub fn install_font(ctx: &egui::Context, style: &TextStyle) -> String {
     let mut family = chain;
     family.extend(defs.families[&FontFamily::Proportional].iter().cloned());
     defs.families.insert(FontFamily::Name(BODY.into()), family);
+    add_cover_family(&mut defs);
     ctx.set_fonts(defs);
     used
+}
+
+/// The face placeholder covers set their titles in: the bundled RIDIBatang when it is
+/// there (1.5 MB), otherwise the UI font. Never a large system CJK font, which would slow
+/// every start for a decoration.
+pub const COVER: &str = "mrr-cover";
+
+fn bundled_serif() -> Option<PathBuf> {
+    std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(|d| d.join("fonts").join("RIDIBatang.otf")))
+        .filter(|p| p.exists())
+}
+
+fn add_cover_family(defs: &mut FontDefinitions) {
+    let mut family = Vec::new();
+    if let Some(bytes) = bundled_serif().and_then(|p| std::fs::read(p).ok()) {
+        defs.font_data.insert(
+            "mrr-cover:ridi".into(),
+            Arc::new(FontData::from_owned(bytes)),
+        );
+        family.push("mrr-cover:ridi".to_string());
+    }
+    family.extend(defs.families[&FontFamily::Proportional].iter().cloned());
+    defs.families.insert(FontFamily::Name(COVER.into()), family);
+}
+
+/// Fonts for the library, set once at start: egui's defaults plus the cover face.
+pub fn install_ui_fonts(ctx: &egui::Context) {
+    let mut defs = FontDefinitions::default();
+    add_cover_family(&mut defs);
+    ctx.set_fonts(defs);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -425,8 +656,25 @@ impl TextBook {
             let (sections, trailing) =
                 justify_sections(&g, &job.text, m.col_w, s.size, indent, &format);
             job.sections = sections;
-            job.wrap.max_width = m.col_w + trailing + 0.5;
-            g = painter.layout_job(job);
+            // The widened lines must break exactly where the plain ones did, or the slack
+            // of one line lands on another and the paragraph turns ragged. egui's wrap
+            // test is a hair stricter than the measured ink, so allow a little more room
+            // until the breaks match; a few px can never pull a whole word up.
+            let breaks = |g: &Galley| -> Vec<usize> {
+                g.rows
+                    .iter()
+                    .map(|r| r.char_count_including_newline().0)
+                    .collect()
+            };
+            let want = breaks(&g);
+            for extra in [0.5f32, 1.5, 3.0, 5.0] {
+                job.wrap.max_width = m.col_w + trailing + extra;
+                let j = painter.layout_job(job.clone());
+                if breaks(&j) == want {
+                    g = j;
+                    break;
+                }
+            }
         }
         if self.cache.len() > 4000 {
             self.cache.clear();
@@ -776,4 +1024,45 @@ pub fn toc(ctx: &egui::Context, book: &mut TextBook) -> Option<usize> {
         });
     book.show_toc = open && jump.is_none();
     jump
+}
+
+#[cfg(test)]
+mod tests {
+    use super::hide_bitmap_strikes;
+
+    fn face(tags: &[&[u8; 4]]) -> Vec<u8> {
+        let mut b = vec![0, 1, 0, 0];
+        b.extend((tags.len() as u16).to_be_bytes());
+        b.extend([0; 6]);
+        for t in tags {
+            b.extend(*t);
+            b.extend([0; 12]);
+        }
+        b
+    }
+
+    #[test]
+    fn bitmap_tables_are_hidden_in_fonts_and_collections() {
+        let mut one = face(&[b"EBDT", b"EBLC", b"EBSC", b"glyf", b"CBDT"]);
+        hide_bitmap_strikes(&mut one);
+        assert_eq!(&one[12..16], b"EBDt");
+        assert_eq!(&one[28..32], b"EBLc");
+        assert_eq!(&one[44..48], b"EBSc");
+        assert_eq!(&one[60..64], b"glyf");
+        assert_eq!(&one[76..80], b"CBDT"); // colour emoji stay colour
+
+        let f = face(&[b"EBLC"]);
+        let mut ttc = b"ttcf\0\x01\0\0\0\0\0\x02".to_vec();
+        let first = 20;
+        ttc.extend((first as u32).to_be_bytes());
+        ttc.extend(((first + f.len()) as u32).to_be_bytes());
+        ttc.extend(&f);
+        ttc.extend(&f);
+        hide_bitmap_strikes(&mut ttc);
+        assert_eq!(&ttc[first + 12..first + 16], b"EBLc");
+        assert_eq!(&ttc[first + f.len() + 12..first + f.len() + 16], b"EBLc");
+
+        let mut junk = b"ttcf\0\x01\0\0\xff\xff\xff\xff".to_vec();
+        hide_bitmap_strikes(&mut junk); // must not panic
+    }
 }

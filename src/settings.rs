@@ -211,6 +211,8 @@ pub struct TextStyle {
     pub font: TextFont,
     /// A user-chosen .ttf/.otf/.ttc that overrides `font`.
     pub custom_font: Option<std::path::PathBuf>,
+    /// Face inside `custom_font` when it is a collection (.ttc).
+    pub custom_font_index: u32,
     pub size: f32,
     /// Line height as a multiple of the font size.
     pub line_height: f32,
@@ -231,6 +233,7 @@ impl Default for TextStyle {
             theme: TextTheme::Paper,
             font: TextFont::Serif,
             custom_font: None,
+            custom_font_index: 0,
             size: 19.0,
             line_height: 1.8,
             para_gap: 0.35,
@@ -311,6 +314,10 @@ pub struct Store {
     /// What each archive holds: its volume folders, or nothing when it is one book.
     #[serde(default)]
     pub archives: HashMap<String, Vec<String>>,
+    /// PDFs whose text layer has been checked (image book or text book), so the check
+    /// runs once per file, in the background.
+    #[serde(default)]
+    pub pdf_checked: std::collections::HashSet<PathBuf>,
     /// The reader's own grouping ("이 시리즈에 합치기 / 시리즈에서 빼기"), by book path:
     /// the stack's group and series name. Kept across rescans.
     #[serde(default)]
@@ -320,6 +327,12 @@ pub struct Store {
     pub volume_order: HashMap<String, Vec<PathBuf>>,
     #[serde(default)]
     pub library_ui: LibraryUi,
+    /// "AI Smart 도서 정보" switches.
+    #[serde(default)]
+    pub meta_prefs: crate::meta::MetaPrefs,
+    /// Looked-up series information (its own file, `metadata.json`).
+    #[serde(skip)]
+    pub meta: crate::meta::MetaStore,
     /// Bumped on every change, so views can cache what they compute from the library.
     #[serde(skip)]
     pub rev: u64,
@@ -338,6 +351,7 @@ impl Store {
                 sharpen: DEFAULT_SHARPEN,
                 ..Default::default()
             });
+        s.meta = crate::meta::MetaStore::load(&data_dir());
         s.path = path;
         // names are re-read on every start, so better naming rules apply to old libraries
         for e in &mut s.entries {
@@ -502,6 +516,11 @@ impl Store {
             opts.cover_alone = s.cover_alone;
             fit = s.fit.unwrap_or(fit);
             src = PrefSource::Series;
+        } else if self.meta_prefs.auto_direction
+            && let Some(rtl) = self.meta.rtl_for(&self.series_key(book))
+        {
+            // the work's country of origin: Japanese right to left, others left to right
+            opts.rtl = rtl;
         }
         if let Some(b) = saved {
             opts.forced_single = b.layout.forced_single.clone();

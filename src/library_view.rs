@@ -5,6 +5,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex};
 
@@ -13,11 +14,16 @@ use eframe::egui::{
     TextureHandle, pos2, vec2,
 };
 
+use crate::{icons, ui_kit};
 use manga_readers_room::i18n::{self, t, tf};
 use manga_readers_room::library::{self, Entry, Kind};
 use manga_readers_room::settings::{self, LibraryUi, Store, UiTheme};
 use manga_readers_room::shelf::{self, Format, Index, Item, Note, Page, Query, Shelf, Sort};
 use manga_readers_room::source;
+
+#[path = "meta_view.rs"]
+mod meta_view;
+pub use meta_view::MetaAct;
 
 // ---------------------------------------------------------------------------------------
 // Look
@@ -141,6 +147,18 @@ struct ScanResult {
 struct ThumbQueue {
     queue: Mutex<VecDeque<PathBuf>>,
     cv: Condvar,
+    /// Covers being made right now (popped from the queue, not yet sent).
+    busy: AtomicUsize,
+}
+
+/// PDFs waiting for the text-layer check, with counts for the progress line.
+struct PdfQueue {
+    queue: Mutex<VecDeque<PathBuf>>,
+    cv: Condvar,
+    done: AtomicUsize,
+    total: AtomicUsize,
+    /// Set when the app closes, so a long check stops at once.
+    cancel: AtomicBool,
 }
 
 pub struct Background {
@@ -150,7 +168,16 @@ pub struct Background {
     scan_tx: Sender<ScanResult>,
     scan_rx: Receiver<ScanResult>,
     pub scanning: bool,
+    pdfq: Arc<PdfQueue>,
+    pdf_rx: Receiver<(PathBuf, Kind)>,
     frame: u64,
+}
+
+impl Drop for Background {
+    fn drop(&mut self) {
+        self.pdfq.cancel.store(true, Ordering::Relaxed);
+        self.pdfq.cv.notify_all();
+    }
 }
 
 impl Background {
@@ -158,6 +185,7 @@ impl Background {
         let q = Arc::new(ThumbQueue {
             queue: Mutex::new(VecDeque::new()),
             cv: Condvar::new(),
+            busy: AtomicUsize::new(0),
         });
         let (ttx, trx) = channel();
         let dir = settings::data_dir().join("thumbs");
@@ -172,6 +200,7 @@ impl Background {
                             loop {
                                 // newest request first: those covers are on screen now
                                 if let Some(p) = g.pop_back() {
+                                    q.busy.fetch_add(1, Ordering::SeqCst);
                                     break p;
                                 }
                                 g = q.cv.wait(g).unwrap();
@@ -179,12 +208,53 @@ impl Background {
                         };
                         let img = load_thumb(&dir, &path);
                         let _ = tx.send((path, img));
+                        q.busy.fetch_sub(1, Ordering::SeqCst);
                         ctx.request_repaint();
                     }
                 })
                 .expect("spawn thumbnail worker");
         }
         let (stx, srx) = channel();
+        // One worker reads PDFs to tell picture books from text books. It used to run
+        // inside the folder scan, which held back every new book until the last PDF was
+        // read; now books appear at once and this catches up, with a progress line.
+        let pdfq = Arc::new(PdfQueue {
+            queue: Mutex::new(VecDeque::new()),
+            cv: Condvar::new(),
+            done: AtomicUsize::new(0),
+            total: AtomicUsize::new(0),
+            cancel: AtomicBool::new(false),
+        });
+        let (ptx, prx) = channel();
+        {
+            let (q, ctx) = (pdfq.clone(), ctx.clone());
+            std::thread::Builder::new()
+                .name("pdf-check".into())
+                .spawn(move || {
+                    loop {
+                        let path = {
+                            let mut g = q.queue.lock().unwrap();
+                            loop {
+                                if q.cancel.load(Ordering::Relaxed) {
+                                    return;
+                                }
+                                if let Some(p) = g.pop_front() {
+                                    break p;
+                                }
+                                g = q.cv.wait(g).unwrap();
+                            }
+                        };
+                        let kind = library::pdf_kind(&path);
+                        q.done.fetch_add(1, Ordering::SeqCst);
+                        if ptx.send((path, kind)).is_err() {
+                            return;
+                        }
+                        // a repaint per PDF is plenty: each takes milliseconds or more
+                        ctx.request_repaint();
+                    }
+                })
+                .expect("spawn pdf check worker");
+        }
         Self {
             thumbs: HashMap::new(),
             q,
@@ -193,7 +263,42 @@ impl Background {
             scan_rx: srx,
             scanning: false,
             frame: 0,
+            pdfq,
+            pdf_rx: prx,
         }
+    }
+
+    /// Queue PDFs for the background text-layer check.
+    pub fn check_pdfs(&self, paths: Vec<PathBuf>) {
+        if paths.is_empty() {
+            return;
+        }
+        let mut g = self.pdfq.queue.lock().unwrap();
+        // a fresh batch restarts the counter once the previous one is finished
+        if g.is_empty()
+            && self.pdfq.done.load(Ordering::SeqCst) >= self.pdfq.total.load(Ordering::SeqCst)
+        {
+            self.pdfq.done.store(0, Ordering::SeqCst);
+            self.pdfq.total.store(0, Ordering::SeqCst);
+        }
+        let n = paths.len();
+        g.extend(paths);
+        self.pdfq.total.fetch_add(n, Ordering::SeqCst);
+        self.pdfq.cv.notify_one();
+    }
+
+    /// PDFs checked so far and in all, while a check is running.
+    pub fn pdf_progress(&self) -> Option<(usize, usize)> {
+        let (d, t) = (
+            self.pdfq.done.load(Ordering::SeqCst),
+            self.pdfq.total.load(Ordering::SeqCst),
+        );
+        (d < t).then_some((d, t))
+    }
+
+    /// Covers still to be made.
+    pub fn covers_pending(&self) -> usize {
+        self.q.queue.lock().unwrap().len() + self.q.busy.load(Ordering::SeqCst)
     }
 
     /// Scan the library folders on a background thread. Checking which known books are
@@ -261,6 +366,31 @@ impl Background {
         while let Ok(r) = self.scan_rx.try_recv() {
             self.scanning = false;
             changed |= merge_scan(store, r);
+            let unchecked: Vec<PathBuf> = store
+                .entries
+                .iter()
+                .filter(|e| {
+                    source::has_ext(&e.path.to_string_lossy(), source::PDF_EXTS)
+                        && !store.pdf_checked.contains(&e.path)
+                })
+                .map(|e| e.path.clone())
+                .filter(|p| !self.pdfq.queue.lock().unwrap().contains(p))
+                .collect();
+            self.check_pdfs(unchecked);
+        }
+        let mut kinds = false;
+        while let Ok((path, kind)) = self.pdf_rx.try_recv() {
+            if let Some(e) = store.entries.iter_mut().find(|e| e.path == path)
+                && e.kind != kind
+            {
+                e.kind = kind;
+                kinds = true;
+            }
+            store.pdf_checked.insert(path);
+            changed = true;
+        }
+        if kinds {
+            store.regroup();
         }
         changed
     }
@@ -349,26 +479,48 @@ fn load_thumb(dir: &Path, book: &Path) -> Option<ColorImage> {
     ))
 }
 
-/// Deterministic cover colours for books without an image (novels, missing covers).
-fn cover_colors(title: &str) -> (Color32, Color32) {
-    const PAIRS: [((u8, u8, u8), (u8, u8, u8)); 8] = [
-        ((0xFF, 0x8A, 0x5C), (0xB8, 0x32, 0x5A)),
-        ((0x59, 0xC3, 0xC3), (0x22, 0x57, 0x7A)),
-        ((0xF6, 0xD3, 0x65), (0xC8, 0x6B, 0x2A)),
-        ((0xE9, 0xD8, 0xB4), (0x8E, 0x6F, 0x4A)),
-        ((0xA1, 0xC4, 0xFD), (0x4B, 0x5F, 0xA8)),
-        ((0x9B, 0x8C, 0xFF), (0x3D, 0x2C, 0x8D)),
-        ((0xFF, 0x9A, 0x9E), (0xA8, 0x3A, 0x5A)),
-        ((0x8F, 0xD3, 0xA8), (0x2E, 0x6B, 0x55)),
-    ];
-    let h = title
+/// Bookcloth colours for covers drawn in place of a missing picture: deep, slightly greyed
+/// tones that sit well on both the graphite and the paper shelf, so a row of them reads
+/// like a shelf of hardbacks rather than a row of app tiles.
+const CLOTH: [(u8, u8, u8); 12] = [
+    (0x6B, 0x2D, 0x30), // oxblood
+    (0x2F, 0x4B, 0x3C), // forest
+    (0x27, 0x38, 0x52), // navy
+    (0x86, 0x66, 0x30), // ochre
+    (0x2D, 0x53, 0x58), // teal
+    (0x52, 0x35, 0x4E), // plum
+    (0x3B, 0x3B, 0x40), // charcoal
+    (0x58, 0x5C, 0x3B), // olive
+    (0x87, 0x47, 0x2E), // rust
+    (0x47, 0x5A, 0x74), // slate blue
+    (0x6A, 0x3E, 0x2A), // tobacco
+    (0x3E, 0x4F, 0x5E), // steel
+];
+/// Foil for the title and rules, like gilt on cloth.
+const FOIL: Color32 = Color32::from_rgb(0xEE, 0xE2, 0xC4);
+
+/// The same series always gets the same cloth, so its volumes look like a set. Each hue
+/// comes in a deep and a lighter tone: 24 cloths, so neighbours rarely match.
+fn cloth(key: &str) -> Color32 {
+    let h = key
         .bytes()
-        .fold(7u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
-    let ((a, b, c), (d, e, f)) = PAIRS[(h % 8) as usize];
-    (Color32::from_rgb(a, b, c), Color32::from_rgb(d, e, f))
+        .fold(2166136261u32, |a, b| (a ^ b as u32).wrapping_mul(16777619));
+    let n = CLOTH.len() as u32;
+    let (r, g, b) = CLOTH[(h % n) as usize];
+    let base = Color32::from_rgb(r, g, b);
+    if (h / n) % 2 == 1 {
+        shade(base, 1.28)
+    } else {
+        base
+    }
 }
 
-fn gradient_rect(painter: &egui::Painter, rect: Rect, top: Color32, bottom: Color32, r: u8) {
+fn shade(c: Color32, f: f32) -> Color32 {
+    let m = |v: u8| (v as f32 * f).round().clamp(0.0, 255.0) as u8;
+    Color32::from_rgb(m(c.r()), m(c.g()), m(c.b()))
+}
+
+fn gradient_rect(painter: &egui::Painter, rect: Rect, top: Color32, bottom: Color32) {
     let mut mesh = egui::Mesh::default();
     mesh.colored_vertex(rect.left_top(), top);
     mesh.colored_vertex(rect.right_top(), top);
@@ -377,9 +529,142 @@ fn gradient_rect(painter: &egui::Painter, rect: Rect, top: Color32, bottom: Colo
     mesh.add_triangle(0, 1, 2);
     mesh.add_triangle(1, 2, 3);
     painter.add(mesh);
-    if r > 0 {
-        // soften corners by drawing the rounded outline in the background colour later
+}
+
+/// A cloth-bound cover for a book without a picture: series title in foil, a small
+/// ornament, the volume number, and the format at the foot, inside a double gilt rule.
+fn paint_placeholder(p: &egui::Painter, rect: Rect, e: &Entry, is_pdf: bool) {
+    let key = if e.group.is_empty() {
+        &e.title
+    } else {
+        &e.group
+    };
+    let base = cloth(key);
+    gradient_rect(p, rect, shade(base, 1.12), shade(base, 0.82));
+    let w = rect.width();
+    // linen weave: faint threads both ways
+    let step = (w / 46.0).max(3.0);
+    let mut y = rect.top() + step / 2.0;
+    while y < rect.bottom() {
+        p.line_segment(
+            [pos2(rect.left(), y), pos2(rect.right(), y)],
+            Stroke::new(1.0, Color32::from_white_alpha(5)),
+        );
+        y += step;
     }
+    let mut x = rect.left() + step / 2.0;
+    while x < rect.right() {
+        p.line_segment(
+            [pos2(x, rect.top()), pos2(x, rect.bottom())],
+            Stroke::new(1.0, Color32::from_black_alpha(9)),
+        );
+        x += step;
+    }
+    // hinge groove next to the spine, as on a hardback
+    let hinge = rect.left() + w * 0.1;
+    p.line_segment(
+        [pos2(hinge, rect.top()), pos2(hinge, rect.bottom())],
+        Stroke::new(1.5, Color32::from_black_alpha(55)),
+    );
+    p.line_segment(
+        [
+            pos2(hinge + 1.5, rect.top()),
+            pos2(hinge + 1.5, rect.bottom()),
+        ],
+        Stroke::new(1.0, Color32::from_white_alpha(14)),
+    );
+    // double gilt rule on the board (right of the hinge)
+    let board = Rect::from_min_max(pos2(hinge + 2.0, rect.top()), rect.max);
+    let pad = (w * 0.07).max(6.0);
+    let outer = board.shrink(pad);
+    let inner = outer.shrink(3.0);
+    let foil = |a: f32| FOIL.gamma_multiply(a);
+    p.rect_stroke(
+        outer,
+        CornerRadius::ZERO,
+        Stroke::new(1.0, foil(0.55)),
+        egui::StrokeKind::Middle,
+    );
+    p.rect_stroke(
+        inner,
+        CornerRadius::ZERO,
+        Stroke::new(0.8, foil(0.3)),
+        egui::StrokeKind::Middle,
+    );
+
+    // title: the series name (the volume has its own line), centred, up to four lines
+    let title = if e.series.trim().is_empty() || e.volume.is_none() {
+        e.title.as_str()
+    } else {
+        e.series.as_str()
+    };
+    let size = (w * 0.12).clamp(11.0, 19.0);
+    let font = FontId::new(size, egui::FontFamily::Name(crate::text_view::COVER.into()));
+    let mut job =
+        egui::text::LayoutJob::simple(title.to_string(), font, foil(0.95), inner.width() - 10.0);
+    job.halign = egui::Align::Center;
+    job.wrap.max_rows = 4;
+    job.wrap.break_anywhere = false;
+    let galley = p.layout_job(job);
+    let top = inner.top() + inner.height() * 0.16;
+    let cx = inner.center().x;
+    p.galley(
+        pos2(cx, top + 1.0),
+        galley.clone(),
+        Color32::from_black_alpha(70),
+    );
+    p.galley(pos2(cx, top), galley.clone(), foil(0.95));
+    // ornament: a small lozenge between two short rules
+    let oy = top + galley.size().y + size * 0.9;
+    let r = (w * 0.018).max(2.0);
+    p.add(egui::Shape::convex_polygon(
+        vec![
+            pos2(cx, oy - r),
+            pos2(cx + r, oy),
+            pos2(cx, oy + r),
+            pos2(cx - r, oy),
+        ],
+        foil(0.7),
+        Stroke::NONE,
+    ));
+    for s in [-1.0, 1.0] {
+        p.line_segment(
+            [
+                pos2(cx + s * (r + 3.0), oy),
+                pos2(cx + s * (r + 3.0 + w * 0.12), oy),
+            ],
+            Stroke::new(0.8, foil(0.55)),
+        );
+    }
+    // volume number, set large in the lower half
+    if let Some(v) = e.volume {
+        let vy = inner.top() + inner.height() * 0.66;
+        p.text(
+            pos2(cx, vy),
+            Align2::CENTER_CENTER,
+            v.to_string(),
+            FontId::new(
+                (w * 0.2).clamp(14.0, 30.0),
+                egui::FontFamily::Name(crate::text_view::COVER.into()),
+            ),
+            foil(0.85),
+        );
+    }
+    // format at the foot, letter-spaced
+    let fmt = if is_pdf {
+        "P D F"
+    } else if e.kind == Kind::Novel {
+        "N O V E L"
+    } else {
+        "C O M I C"
+    };
+    p.text(
+        pos2(cx, inner.bottom() - 7.0),
+        Align2::CENTER_BOTTOM,
+        fmt,
+        FontId::proportional((w * 0.055).clamp(7.5, 9.5)),
+        foil(0.55),
+    );
 }
 
 /// Paint a book cover with a soft shadow and a spine highlight.
@@ -417,32 +702,7 @@ fn paint_cover(ui: &egui::Ui, bg: &mut Background, rect: Rect, e: &Entry, l: &Lo
             };
             p.image(t.id(), rect, uv, Color32::WHITE);
         }
-        None => {
-            let (a, b) = cover_colors(&e.title);
-            gradient_rect(p, rect, a, b, 6);
-            let galley = p.layout(
-                e.title.clone(),
-                FontId::proportional((rect.width() * 0.11).clamp(11.0, 16.0)),
-                Color32::WHITE,
-                rect.width() - 16.0,
-            );
-            let pos = pos2(rect.left() + 9.0, rect.bottom() - 9.0 - galley.size().y);
-            p.galley(
-                pos + vec2(0.0, 1.0),
-                galley.clone(),
-                Color32::from_black_alpha(120),
-            );
-            p.galley(pos, galley, Color32::WHITE);
-            if e.kind == Kind::Novel {
-                p.text(
-                    rect.left_top() + vec2(9.0, 8.0),
-                    Align2::LEFT_TOP,
-                    if is_pdf { "PDF" } else { "TXT" },
-                    FontId::proportional(10.0),
-                    Color32::from_white_alpha(170),
-                );
-            }
-        }
+        None => paint_placeholder(p, rect, e, is_pdf),
     }
     // spine shading + page edge highlight, like a real book
     let spine = Rect::from_min_size(rect.min, vec2(rect.width() * 0.06, rect.height()));
@@ -512,6 +772,8 @@ pub enum Action {
     Reveal(PathBuf),
     RemoveBookmark(usize),
     SaveUi(LibraryUi),
+    /// Book information (AI Smart 도서 정보).
+    Meta(MetaAct),
 }
 
 /// A cover being dragged to a new place (보기 예약, volumes of a series).
@@ -540,6 +802,13 @@ pub struct LibraryView {
     merge: Option<MergeDialog>,
     ui_state: LibraryUi,
     ui_loaded: bool,
+    /// The book information window, when open.
+    info: Option<meta_view::InfoWin>,
+    /// (library rev, series without information) for the offer card.
+    offer_count: (u64, usize),
+    /// A folder opened from Explorer: once its books are on the shelf, open the series
+    /// if they form just one.
+    focus: Option<PathBuf>,
 }
 
 impl LibraryView {
@@ -555,11 +824,23 @@ impl LibraryView {
             merge: None,
             ui_state: LibraryUi::default(),
             ui_loaded: false,
+            info: None,
+            offer_count: (u64::MAX, 0),
+            focus: None,
         }
+    }
+
+    /// Show the books under a folder (opened from Explorer or dropped on the window).
+    pub fn focus_folder(&mut self, folder: &Path) {
+        self.go(Shelf::Folder(folder.to_path_buf()));
+        self.q.search.clear();
+        self.q.format = Format::Any;
+        self.focus = Some(folder.to_path_buf());
     }
 
     /// Go to a shelf (from the sidebar): leaves any series and clears the selection.
     fn go(&mut self, shelf: Shelf) {
+        self.focus = None;
         self.q.shelf = shelf;
         self.q.series = None;
         self.selected.clear();
@@ -582,6 +863,16 @@ impl LibraryView {
         if self.page_key.as_ref() != Some(&key) {
             self.page = shelf::page(store, &self.index, &self.q);
             self.page_key = Some(key);
+            // a folder that holds one series opens it, as soon as its books are known
+            if self.focus.is_some() && !self.page.items.is_empty() {
+                self.focus = None;
+                if let [only] = self.page.items.as_slice()
+                    && only.group.is_some()
+                {
+                    self.q.series = only.group.clone();
+                    self.refresh(store);
+                }
+            }
         }
     }
 
@@ -651,14 +942,26 @@ impl LibraryView {
                             .inner_margin(egui::Margin::symmetric(16, 10)),
                     )
                     .show(ui, |ui| {
-                        if bg.scanning {
+                        Self::meta_footer(ui, store, l);
+                        // Background work, so the library never looks stuck while it
+                        // finds books, reads new PDFs or makes covers.
+                        let covers = bg.covers_pending();
+                        let status = if bg.scanning {
+                            Some(t("lib.scanning").to_string())
+                        } else if let Some((done, total)) = bg.pdf_progress() {
+                            Some(tf(
+                                "lib.checking_pdfs",
+                                &[&done.to_string(), &total.to_string()],
+                            ))
+                        } else if covers > 0 {
+                            Some(tf("lib.making_covers", &[&covers.to_string()]))
+                        } else {
+                            None
+                        };
+                        if let Some(status) = status {
                             ui.horizontal(|ui| {
                                 ui.spinner();
-                                ui.label(
-                                    egui::RichText::new(t("lib.scanning"))
-                                        .color(l.dim)
-                                        .size(12.0),
-                                );
+                                ui.label(egui::RichText::new(status).color(l.dim).size(12.0));
                             });
                         }
                         ui.label(
@@ -693,7 +996,8 @@ impl LibraryView {
         let nav = |this: &mut Self, ui: &mut egui::Ui, s: Shelf, label: &str| {
             let on = this.q.shelf == s && this.q.series.is_none();
             let n = this.index.count(&s);
-            if nav_item(ui, label, Some(n), on, 0.0, None, l).clicked() {
+            let icon = shelf_icon(&s);
+            if nav_item(ui, label, Some(n), on, 0.0, None, icon, l).clicked() {
                 this.go(s);
             }
         };
@@ -711,7 +1015,12 @@ impl LibraryView {
             nav(self, ui, Shelf::Bookmarks, t("lib.bookmarks"));
             nav(self, ui, Shelf::Recent, t("lib.recent"));
             nav(self, ui, Shelf::NewVolumes, t("lib.new_volumes"));
+            if self.index.count(&Shelf::Review) > 0 {
+                nav(self, ui, Shelf::Review, t("lib.review"));
+            }
         }
+
+        self.meta_sidebar(ui, l);
 
         if self.fold(ui, "folders", t("lib.folders"), l) {
             let folders = self.index.folders.clone();
@@ -738,6 +1047,11 @@ impl LibraryView {
                 let s = Shelf::Folder(f.path.clone());
                 let on = self.q.shelf == s && self.q.series.is_none();
                 let twisty = f.has_children.then_some(open);
+                let icon = if f.has_children && open {
+                    icons::FOLDER_OPEN
+                } else {
+                    icons::FOLDER
+                };
                 let resp = nav_item(
                     ui,
                     &f.name,
@@ -745,6 +1059,7 @@ impl LibraryView {
                     on,
                     f.depth as f32 * 12.0,
                     twisty,
+                    icon,
                     l,
                 )
                 .on_hover_text(f.path.display().to_string());
@@ -787,15 +1102,7 @@ impl LibraryView {
                 });
             }
             ui.add_space(4.0);
-            if ui
-                .add(
-                    egui::Button::new(
-                        egui::RichText::new(format!("+  {}", t("lib.add_folder"))).color(l.dim),
-                    )
-                    .frame(false),
-                )
-                .clicked()
-            {
+            if add_row(ui, t("lib.add_folder"), l).clicked() {
                 out.push(Action::AddRoot);
             }
             if !store.excluded.is_empty() {
@@ -829,11 +1136,14 @@ impl LibraryView {
             FontId::proportional(12.0),
             l.dim,
         );
-        p.text(
-            rect.right_center() - vec2(8.0, 0.0),
-            Align2::RIGHT_CENTER,
-            if open { "▾" } else { "▸" },
-            FontId::proportional(12.0),
+        ui_kit::paint_icon(
+            p,
+            if open {
+                icons::CHEVRON_DOWN
+            } else {
+                icons::CHEVRON_RIGHT
+            },
+            Rect::from_center_size(rect.right_center() - vec2(14.0, 0.0), vec2(12.0, 12.0)),
             if resp.hovered() { l.ink } else { l.dim },
         );
         if resp.hovered() {
@@ -890,6 +1200,7 @@ impl LibraryView {
                             self.bookmarks(ui, store, bg, l, out);
                             return;
                         }
+                        self.meta_offer(ui, store, l, out);
                         self.title_row(ui, store, l, out);
                         if !self.page.reading.is_empty() || !self.page.up_next.is_empty() {
                             self.continue_row(ui, store, bg, l, out);
@@ -910,12 +1221,26 @@ impl LibraryView {
 
     fn top_bar(&mut self, ui: &mut egui::Ui, store: &Store, l: &Look, out: &mut Vec<Action>) {
         ui.horizontal(|ui| {
-            let w = (ui.available_width() - 560.0).clamp(160.0, 360.0);
+            let w = (ui.available_width() - 680.0).clamp(140.0, 340.0);
             let r = ui.add(
                 egui::TextEdit::singleline(&mut self.q.search)
-                    .hint_text(format!("🔍 {}", t("lib.search")))
+                    .hint_text(t("lib.search"))
                     .desired_width(w)
-                    .margin(vec2(10.0, 7.0)),
+                    .margin(egui::Margin {
+                        left: 32,
+                        right: 10,
+                        top: 7,
+                        bottom: 7,
+                    }),
+            );
+            ui_kit::paint_icon(
+                ui.painter(),
+                icons::SEARCH,
+                Rect::from_min_size(
+                    pos2(r.rect.left() + 10.0, r.rect.center().y - 7.5),
+                    vec2(15.0, 15.0),
+                ),
+                l.dim,
             );
             if r.changed() {
                 self.anchor = None;
@@ -954,14 +1279,34 @@ impl LibraryView {
                         }
                     });
             });
-            if ui.button("⟳").on_hover_text(t("lib.rescan")).clicked() {
+            let stars_label = |n: u8| {
+                if n == 0 {
+                    t("lib.min_rating_all").to_string()
+                } else if n == 5 {
+                    "★★★★★".to_string()
+                } else {
+                    tf("lib.min_rating_n", &["★".repeat(n as usize).as_str()])
+                }
+            };
+            egui::ComboBox::from_id_salt("lib-min-rating")
+                .selected_text(stars_label(self.q.min_rating))
+                .show_ui(ui, |ui| {
+                    for n in [0u8, 5, 4, 3, 2, 1] {
+                        ui.selectable_value(&mut self.q.min_rating, n, stars_label(n));
+                    }
+                })
+                .response
+                .on_hover_text(t("lib.min_rating_tip"));
+            if ui_kit::vector_button(ui, icons::REFRESH, t("lib.rescan")).clicked() {
                 out.push(Action::Rescan);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .button("⚙")
-                    .on_hover_text(format!("{} (Ctrl+,)", t("set.title")))
-                    .clicked()
+                if ui_kit::vector_button(
+                    ui,
+                    icons::SETTINGS,
+                    &format!("{} (Ctrl+,)", t("set.title")),
+                )
+                .clicked()
                 {
                     out.push(Action::Settings);
                 }
@@ -1152,6 +1497,15 @@ impl LibraryView {
                     }
                 }
             });
+            if let Some(&first) = books.first() {
+                let e = &store.entries[first];
+                let name = if e.series.is_empty() {
+                    e.title.clone()
+                } else {
+                    e.series.clone()
+                };
+                self.meta_strip(ui, store, &group, &name, l, out);
+            }
             if self.page.reorderable {
                 ui.label(
                     egui::RichText::new(t("lib.drag_volumes"))
@@ -1173,6 +1527,7 @@ impl LibraryView {
             Shelf::Recent => (t("lib.recent"), t("lib.recent_sub")),
             Shelf::NewVolumes => (t("lib.new_volumes"), t("lib.new_volumes_sub")),
             Shelf::Tidy => (t("lib.tidy"), t("lib.tidy_sub")),
+            Shelf::Review => (t("lib.review"), t("lib.review_sub")),
             Shelf::Folder(_) => ("", ""),
         };
         let folder_name;
@@ -1539,6 +1894,24 @@ impl LibraryView {
                         ui.close();
                     }
                     ui.separator();
+                    let mut groups: Vec<String> = targets
+                        .iter()
+                        .filter_map(|p| store.entries.iter().find(|b| &b.path == p))
+                        .map(|b| b.group.clone())
+                        .collect();
+                    groups.sort();
+                    groups.dedup();
+                    if groups.len() == 1 && ui.button(format!("ⓘ {}", t("meta.info"))).clicked() {
+                        let name = if e.series.is_empty() {
+                            e.title.clone()
+                        } else {
+                            e.series.clone()
+                        };
+                        self.info = Some(meta_view::InfoWin::new(store, &groups[0], &name));
+                        ui.close();
+                    }
+                    Self::meta_menu(ui, groups, out);
+                    ui.separator();
                     if hidden_view {
                         if ui.button(t("lib.unhide")).clicked() {
                             out.push(Action::Hide(targets.clone(), false));
@@ -1814,6 +2187,7 @@ impl LibraryView {
     // ------------------------------------------------------------------ dialogs
 
     fn dialogs(&mut self, ctx: &egui::Context, store: &Store, l: &Look, out: &mut Vec<Action>) {
+        self.meta_window(ctx, store, l, out);
         if let Some(m) = &mut self.merge {
             let mut open = true;
             let mut done = false;
@@ -2144,6 +2518,7 @@ fn continue_card(
 
 /// A sidebar row: name cut with "…" (full name on hover), count on the right.
 /// `twisty`: Some(open) draws a fold triangle (folder tree).
+#[allow(clippy::too_many_arguments)]
 fn nav_item(
     ui: &mut egui::Ui,
     label: &str,
@@ -2151,32 +2526,56 @@ fn nav_item(
     on: bool,
     indent: f32,
     twisty: Option<bool>,
+    icon: &[icons::Stroke],
     l: &Look,
 ) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
     let p = ui.painter();
     if on {
         p.rect_filled(rect, CornerRadius::same(8), l.panel2);
         p.rect_filled(
-            Rect::from_min_size(rect.min, vec2(3.0, rect.height())),
+            Rect::from_min_size(rect.min + vec2(0.0, 8.0), vec2(3.0, rect.height() - 16.0)),
             CornerRadius::same(2),
             l.accent,
         );
     } else if resp.hovered() {
         p.rect_filled(rect, CornerRadius::same(8), l.panel2.gamma_multiply(0.6));
     }
+    let cy = rect.center().y;
     let mut x = rect.left() + 10.0 + indent;
     if let Some(open) = twisty {
-        p.text(
-            pos2(x + 5.0, rect.center().y),
-            Align2::CENTER_CENTER,
-            if open { "▾" } else { "▸" },
-            FontId::proportional(11.0),
-            l.dim,
+        let chevron = if open {
+            icons::CHEVRON_DOWN
+        } else {
+            icons::CHEVRON_RIGHT
+        };
+        let c = if resp.hovered() { l.ink } else { l.dim };
+        ui_kit::paint_icon(
+            p,
+            chevron,
+            Rect::from_center_size(pos2(x + 5.0, cy), vec2(12.0, 12.0)),
+            c,
         );
     }
     if twisty.is_some() || indent > 0.0 {
         x += 14.0;
+    }
+    // the icon carries the accent when the row is chosen; otherwise it stays quiet
+    let icon_c = if on {
+        l.accent
+    } else if resp.hovered() {
+        l.ink
+    } else {
+        l.dim
+    };
+    if !icon.is_empty() {
+        ui_kit::paint_icon(
+            p,
+            icon,
+            Rect::from_min_size(pos2(x, cy - 8.0), vec2(16.0, 16.0)),
+            icon_c,
+        );
+        x += 26.0;
     }
     let count = n.map(|n| n.to_string()).unwrap_or_default();
     let count_w = if count.is_empty() {
@@ -2185,17 +2584,18 @@ fn nav_item(
         8.0 + 7.0 * count.len() as f32
     };
     let w = (rect.right() - 10.0 - count_w - x).max(20.0);
-    let galley = text_rows(p, label.to_string(), 14.0, l.ink, w, 1);
+    let ink = if on || resp.hovered() {
+        l.ink
+    } else {
+        l.ink.gamma_multiply(0.86)
+    };
+    let galley = text_rows(p, label.to_string(), 14.0, ink, w, 1);
     let cut =
         galley.rows.first().is_some_and(|r| r.ends_with_newline) || galley.size().x >= w - 1.0;
-    p.galley(
-        pos2(x, rect.center().y - galley.size().y / 2.0),
-        galley,
-        l.ink,
-    );
+    p.galley(pos2(x, cy - galley.size().y / 2.0), galley, ink);
     if !count.is_empty() {
         p.text(
-            rect.right_center() - vec2(10.0, 0.0),
+            rect.right_center() - vec2(12.0, 0.0),
             Align2::RIGHT_CENTER,
             count,
             FontId::proportional(12.0),
@@ -2205,6 +2605,50 @@ fn nav_item(
     if cut {
         return resp.on_hover_text(label);
     }
+    resp
+}
+
+/// The sidebar icon for a shelf.
+fn shelf_icon(s: &Shelf) -> &'static [icons::Stroke] {
+    match s {
+        Shelf::All => icons::ALL,
+        Shelf::Reading => icons::READING,
+        Shelf::Unread => icons::UNREAD,
+        Shelf::Finished => icons::FINISHED,
+        Shelf::Tidy => icons::TIDY,
+        Shelf::Hidden => icons::HIDDEN,
+        Shelf::Queue => icons::QUEUE,
+        Shelf::Bookmarks => icons::BOOKMARK,
+        Shelf::Recent => icons::RECENT,
+        Shelf::NewVolumes => icons::NEW_VOLUMES,
+        Shelf::Review => icons::REVIEW,
+        Shelf::Folder(_) => icons::FOLDER,
+    }
+}
+
+/// "+ Add folder" at the end of the folder tree: quiet until hovered.
+fn add_row(ui: &mut egui::Ui, label: &str, l: &Look) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
+    let p = ui.painter();
+    if resp.hovered() {
+        p.rect_filled(rect, CornerRadius::same(8), l.panel2.gamma_multiply(0.6));
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let c = if resp.hovered() { l.ink } else { l.dim };
+    let cy = rect.center().y;
+    ui_kit::paint_icon(
+        p,
+        icons::PLUS,
+        Rect::from_min_size(pos2(rect.left() + 10.0, cy - 8.0), vec2(16.0, 16.0)),
+        c,
+    );
+    p.text(
+        pos2(rect.left() + 36.0, cy),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(14.0),
+        c,
+    );
     resp
 }
 

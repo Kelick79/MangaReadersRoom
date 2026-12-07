@@ -9,8 +9,130 @@ version adds features and a patch version polishes them.
 
 ## [Unreleased]
 
-Planned next: book information (titles, authors, genres) from public
-sources with optional AI help, automatic two-page pairing suggestions.
+Planned next: automatic two-page pairing suggestions, reading history.
+
+## [0.4.0] - 2026-12-07
+
+Your series learn what they are.
+
+### Added
+- **Book information.** Turn it on once (a card in the library offers it,
+  off by default) and each series gets its genres, tags, authors, status,
+  original title and country from **AniList**, **MangaUpdates** and
+  **Open Library**. No account or API key is needed. Only the series name
+  is sent, never your files, paths or pages.
+- **Genre and tag filters.** The sidebar lists the tags found in your
+  library with counts; they combine with every shelf and with search, which
+  now also matches original titles and authors. Tags can be edited by hand.
+- **"Needs a look" shelf.** A series the app is not sure about is never
+  guessed: it waits here, and one click picks the right candidate, searches
+  under another name, or marks it "not in any database".
+- **Optional AI help through a CLI you already have.** If the Claude Code
+  or Codex CLI is installed, the app can ask it to choose between unsure
+  candidates or suggest a better search name. The AI only picks among
+  results the databases returned; it never writes facts itself. It uses the
+  cheapest model by default (Claude "haiku", Codex "gpt-6-luna"), with a
+  daily call limit, and both are changeable. A new **AI book info** tab sits
+  near the top of Settings, with a connection test; the ✨ button on a
+  series opens it. If neither tool is installed, the tab links to their
+  official install pages and a "Check again" button finds them afterwards.
+- **Reading direction from the country of origin.** A Japanese series opens
+  right-to-left and a Korean, Chinese or Western one left-to-right, unless
+  you already chose a direction for it. Can be turned off.
+
+### How it behaves
+- Lookups run in the background after a scan settles and pause while you
+  read. The app never waits for them.
+- When the network or the AI fails, the library footer says so quietly and
+  the app tries again later. There are no error pop-ups.
+- Results are kept in `data/metadata.json`, so they work offline and are
+  not fetched twice. "Find info again" on a series, or "Clear" in Settings,
+  starts over. Your own edits are never overwritten.
+
+## [0.3.6] - 2026-12-07
+
+Novels: readable text with every font, a real font menu, calmer spacing.
+
+### Fixed
+- **Text no longer turns invisible on light paper.** Some Windows fonts,
+  Batang among them, carry small pixel bitmaps for body sizes, and the text
+  engine drew those letters in white whatever the paper. The app now always
+  draws the letter outlines, in the paper's own ink colour, on all four papers
+  in both day and night app themes.
+- **Justified lines no longer get stray wide gaps.** The justified layout
+  could wrap a line one word earlier than planned, so a line received another
+  line's spacing. Line breaks are now checked to match. Word spaces also grow
+  by at most 0.35 em; a hair of letter spacing takes the rest, as Korean
+  typesetting does, and a line that still has room stays slightly ragged.
+
+### Added
+- **Font menu** in the reading bar and in Settings > Novel: the bundled
+  RIDIBatang serif, the system sans, the reading fonts installed on this PC
+  (Batang, Malgun Gothic, Nanum Myeongjo, Noto Serif/Sans KR and JP, Yu Mincho,
+  MaruBuri, Pretendard and more, each shown by its own name), and
+  "Other font file…".
+
+## [0.3.5] - 2026-12-07
+
+Webtoons scroll, the library gets icons, and books without a cover look like books.
+
+### Added
+- **Browse by rating.** A rating filter next to the sort menu shows only
+  books and series rated ★5, ★4 and up, and so on, on any shelf. A series
+  counts by its own rating, or by the average of its rated volumes until it
+  has one. Combine it with "Rating" sort to see your favourites first.
+- **Webtoons scroll.** A book whose pages are mostly very tall strips (more
+  than 2.5 times taller than wide) opens in the new **Scroll** view: one
+  continuous column, no page gaps, no spreads. Arrow keys, Space and the
+  wheel move down the strip; the end of the last strip leads to the next
+  volume as usual. Single, Two pages and Scroll sit side by side in the view
+  switch, and your choice is remembered for the series like any other.
+
+### Changed
+- **Icons in the library sidebar.** Every shelf and list has its own line
+  icon, folders show open and closed folder icons, and the folder tree and
+  section headers use clean chevrons. The chosen row's icon takes the accent
+  colour; everything else stays quiet. Search, rescan and settings in the top
+  bar use the same icon set. The icons are a few Lucide icons (ISC licence)
+  drawn as vectors: no icon font is added to the app.
+- **Books without a cover picture look like hardbacks.** Text novels and
+  books whose cover can't be read get a bookcloth cover: a deep cloth colour
+  chosen per series (so volumes match), the title in gilt serif type
+  (RIDIBatang), a double gilt rule, the volume number, and NOVEL, PDF or
+  COMIC at the foot.
+
+## [0.3.4] - 2026-12-07
+
+Adding PDFs no longer freezes the window.
+
+### Fixed
+- **Dropping PDFs on the window no longer makes the app look dead.** Deciding
+  whether a dropped folder should join the library used to open and read
+  every PDF in it on the window's own thread. It now looks only at file
+  names, and nothing on that thread reads a PDF any more.
+- **New books show up right away.** The library scan used to read every new
+  PDF before showing any book. Books now appear as soon as they are found,
+  and telling picture PDFs from text PDFs happens afterwards in the
+  background, once per file.
+
+### Added
+- A progress line at the bottom of the library sidebar while background work
+  runs: "Scanning…", "Reading PDFs 12/80" and "Making covers · 5 left".
+
+### Changed
+- PDF covers that pdfium has to draw are drawn at cover size instead of
+  reading size, and all covers are reduced faster: about a third less time
+  per cover.
+
+## [0.3.3] - 2026-12-07
+
+### Fixed
+- **"Open with Manga Readers Room" on a series folder** (a folder of volume
+  ZIPs, sub-folders, TXT or PDF files) no longer says "No images found". A
+  folder with pictures directly in it still opens as a book; any other folder
+  joins the library, with Undo, and the library shows it. A folder that holds
+  a single series opens that series. Downloads, Desktop, Documents and drive
+  roots are not added without asking.
 
 ## [0.3.2] - 2026-12-07
 

@@ -140,6 +140,7 @@ impl App {
                 self.open(&p);
             }
             A::OpenFile => self.act(ctx, super::Action::OpenFile),
+            A::Meta(m) => self.meta_action(ctx, m),
             A::AddRoot => {
                 if let Some(p) = rfd::FileDialog::new().pick_folder() {
                     self.add_root(ctx, p, true);
@@ -296,12 +297,23 @@ impl App {
         }
     }
 
-    /// A file or folder dropped on the window. A folder of books joins the library; a
-    /// book opens and its folder joins too, unless that folder is a catch-all such as
-    /// Downloads (then only the book is added, and the notice offers the folder).
+    /// A file or folder dropped on the window, or opened from Explorer ("Open with",
+    /// the folder right-click menu, the command line). A folder with pictures in it is a
+    /// book and opens. Any other folder (a series of volume files, a shelf of series, a
+    /// folder of TXT or PDF) joins the library and the library shows it; a folder that
+    /// holds a single series opens that series. A book opens and its folder joins too,
+    /// unless that folder is a catch-all such as Downloads (then only the book is added,
+    /// and the notice offers the folder).
     pub(super) fn dropped(&mut self, ctx: &egui::Context, p: &Path) {
-        let is_book_folder = p.is_dir() && library::classify(p).is_some() && !has_books_inside(p);
-        if p.is_dir() && !is_book_folder {
+        if p.is_dir() && !has_own_pages(p) {
+            self.view = super::View::Library;
+            self.book = None;
+            self.text = None;
+            self.lib.focus_folder(p);
+            if self.store.roots.iter().any(|r| p.starts_with(r)) {
+                self.bg.rescan(ctx, &self.store);
+                return;
+            }
             if guarded(p) {
                 self.notify(
                     tf("lib.drop_guarded_folder", &[&folder_name(p)]),
@@ -310,7 +322,6 @@ impl App {
                 return;
             }
             self.add_root(ctx, p.to_path_buf(), true);
-            self.view = super::View::Library;
             return;
         }
         self.open(p);
@@ -337,7 +348,25 @@ fn folder_name(p: &Path) -> String {
         .unwrap_or_else(|| p.display().to_string())
 }
 
+/// Does a folder have pictures directly in it (so it is a book itself)?
+fn has_own_pages(dir: &Path) -> bool {
+    std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.filter_map(|e| e.ok()).any(|e| {
+                e.file_name().to_str().is_some_and(|n| {
+                    !n.starts_with('.')
+                        && manga_readers_room::source::has_ext(
+                            n,
+                            manga_readers_room::source::IMAGE_EXTS,
+                        )
+                })
+            })
+        })
+        .unwrap_or(false)
+}
+
 /// Does a folder hold books in sub-folders or as files (not only its own pages)?
+#[allow(dead_code)]
 fn has_books_inside(dir: &Path) -> bool {
     std::fs::read_dir(dir)
         .map(|rd| {

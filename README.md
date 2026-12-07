@@ -15,7 +15,7 @@ is saved on every page. Nothing extra to install, nothing left behind.
 - [Feature tour with screenshots](docs/index.html): open it in a browser, or
   serve the `docs/` folder with GitHub Pages
 
-## Features (v0.3.2)
+## Features (v0.4.0)
 
 - **Japanese manga mode**: right-to-left, two-page spreads, cover alone.
   Wide pages are shown alone automatically; one key fixes pairs that are
@@ -29,6 +29,8 @@ is saved on every page. Nothing extra to install, nothing left behind.
   the next volume.
 - **Fit and zoom**: page, width, height or original size; zoom with
   drag-to-pan; Space scrolls a tall page before turning it.
+- **Webtoons**: books of very tall strips open in Scroll view, one
+  continuous column; Single, Two pages and Scroll are one switch.
 - **Picture quality**: GPU linear-light Lanczos scaling with sharpening,
   brightness, contrast and gamma.
 - **Viewing options**: backdrop colour, gap between pages, and optional
@@ -40,12 +42,15 @@ is saved on every page. Nothing extra to install, nothing left behind.
   exe and loads only when needed. PDFs with real text count as text books in
   the library.
 - **Text novels (.txt)**: encoding detection (UTF-8, UTF-16, CP949,
-  Shift-JIS), two-page book layout, four themes, serif / sans or your own
-  font, size, line spacing, margins, chapters and table of contents.
+  Shift-JIS), two-page book layout, four themes, a font menu (bundled
+  RIDIBatang, installed reading fonts such as Batang, Malgun Gothic, Nanum or
+  Noto, or any font file), size, line spacing, margins, chapters and table of contents.
 - **Library home**: cover bookshelf, continue reading, series grouped by
   folder and file name, shelves (reading, unread, finished, hidden, read
   next, bookmarks, recently added, new volumes, needs tidying), a folder
-  tree, Images / Text filter, sorting by rating, and search. Follows
+  tree, Images / Text filter, rating filter (★4 and up …), sorting by rating,
+  and search, with line icons in the sidebar. Books without a cover picture
+  get a cloth-bound cover with the title in gilt serif type. Follows
   Windows light / dark, or pick Night (graphite) or Day (paper and wood).
 - **Organise**: select several books (Ctrl / Shift+click, Ctrl+A), hide
   (files are never deleted), mark read or unread, merge or split series, rate
@@ -53,12 +58,19 @@ is saved on every page. Nothing extra to install, nothing left behind.
   drop a folder or book on the window to add it.
 - **Bookmarks**: B while reading; the Bookmarks shelf opens the book at that
   page.
+- **Book information** (off until you turn it on): genres, tags, authors,
+  status and original title for each series from AniList, MangaUpdates and
+  Open Library, with no account or key. Filter by genre and tag; unsure
+  matches wait on a "Needs a look" shelf. Optional AI help through your own
+  Claude Code or Codex CLI picks among database results, never invents
+  them. Only series names are sent. Japanese series open right-to-left
+  automatically.
 - **Archives of volumes**: a ZIP holding one folder per volume becomes a
   series of volumes.
 - **Calm screen**: reading bars stay hidden until you move the mouse to the
   top or bottom edge (Tab pins them). Right-click a page for the view menu.
 
-Planned: book information from public sources, automatic pairing suggestions.
+Planned: automatic pairing suggestions, reading history.
 
 ## Install
 
@@ -143,8 +155,20 @@ Microsoft Store packaging is described in [docs/STORE.md](docs/STORE.md).
   description and feature bullets for README, releases and the Store.
   Update both with every release.
 
+## Licence
+
+Manga Readers Room is proprietary, source-available software: © 2026
+Kelick - Directed by Human, all rights reserved. You may read the source, but
+copying it, building it for distribution, or publishing builds or store
+listings needs written permission. See [LICENSE](LICENSE). Third-party
+components keep their own licences: see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
 ## Credits
 
 - Novels are set in **RIDIBatang** (리디바탕) by RIDI Corporation,
   <https://ridicorp.com/ridibatang/>, under the SIL Open Font License 1.1.
 - PDF pages that are not plain scans are rendered by **pdfium**.
+- Book information comes from [AniList](https://anilist.co),
+  [MangaUpdates](https://www.mangaupdates.com) and
+  [Open Library](https://openlibrary.org).

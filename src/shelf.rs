@@ -25,6 +25,8 @@ pub enum Shelf {
     NewVolumes,
     /// Books that need a hand: not stacked, the same volume twice, missing volumes.
     Tidy,
+    /// Series whose book information lookup was unsure ("확인 필요").
+    Review,
     /// Books under a folder (a library folder or any folder inside one).
     Folder(PathBuf),
 }
@@ -53,8 +55,12 @@ pub struct Query {
     pub format: Format,
     pub sort: Sort,
     pub search: String,
+    /// Only books and series rated at least this many stars (0 = all).
+    pub min_rating: u8,
     /// The stack being browsed (drilled into), by group.
     pub series: Option<String>,
+    /// Genre/tag filter (canonical ids); a series must have all of them.
+    pub tags: Vec<String>,
 }
 
 impl Default for Query {
@@ -64,7 +70,9 @@ impl Default for Query {
             format: Format::Any,
             sort: Sort::Recent,
             search: String::new(),
+            min_rating: 0,
             series: None,
+            tags: Vec::new(),
         }
     }
 }
@@ -127,6 +135,8 @@ pub struct Index {
     pub folders: Vec<FolderNode>,
     pub tidy: Vec<Item>,
     pub new_volumes: HashSet<usize>,
+    /// Books per genre/tag (canonical id), in the tag list's order; only tags in use.
+    pub tags: Vec<(String, usize)>,
 }
 
 const RECENT_SECS: u64 = 14 * 86_400;
@@ -174,6 +184,7 @@ impl Index {
         }
         idx.tidy = tidy(store, &by_group);
         let queue: HashSet<&Path> = store.queue.iter().map(PathBuf::as_path).collect();
+        let mut tag_n: HashMap<&str, usize> = HashMap::new();
         let mut c = |s: Shelf| *idx.counts.entry(s).or_default() += 1;
         for (i, e) in store.entries.iter().enumerate() {
             if e.hidden {
@@ -195,7 +206,19 @@ impl Index {
             if recent(now, first, e.added) {
                 c(Shelf::Recent);
             }
+            if let Some(m) = store.meta.get(&e.group) {
+                if m.state == crate::meta::State::Review {
+                    c(Shelf::Review);
+                }
+                for t in &m.tags {
+                    *tag_n.entry(t.as_str()).or_default() += 1;
+                }
+            }
         }
+        idx.tags = crate::meta::tags::TAGS
+            .iter()
+            .filter_map(|t| tag_n.get(t).map(|n| (t.to_string(), *n)))
+            .collect();
         idx.counts.insert(Shelf::NewVolumes, idx.new_volumes.len());
         idx.counts.insert(Shelf::Bookmarks, store.bookmarks.len());
         idx.counts
@@ -233,11 +256,24 @@ pub fn page(store: &Store, idx: &Index, q: &Query) -> Page {
     let e = &store.entries;
     let st = &idx.stats;
     let needle = q.search.to_lowercase();
+    let meta = |i: usize| store.meta.get(&e[i].group);
     let text_ok = |i: usize| {
         needle.is_empty()
             || e[i].title.to_lowercase().contains(&needle)
             || e[i].series.to_lowercase().contains(&needle)
             || e[i].path.to_string_lossy().to_lowercase().contains(&needle)
+            // the original title or an author found online
+            || meta(i).is_some_and(|m| {
+                m.has_info()
+                    && m.titles
+                        .iter()
+                        .chain(&m.authors)
+                        .any(|t| t.to_lowercase().contains(&needle))
+            })
+    };
+    let tags_ok = |i: usize| {
+        q.tags.is_empty()
+            || meta(i).is_some_and(|m| m.has_info() && q.tags.iter().all(|t| m.tags.contains(t)))
     };
     let format_ok = |i: usize| match q.format {
         Format::Any => true,
@@ -275,7 +311,7 @@ pub fn page(store: &Store, idx: &Index, q: &Query) -> Page {
                 .queue
                 .iter()
                 .filter_map(|p| pos.get(p.as_path()).copied())
-                .filter(|&i| !e[i].hidden && text_ok(i) && format_ok(i))
+                .filter(|&i| !e[i].hidden && text_ok(i) && format_ok(i) && tags_ok(i))
                 .map(single)
                 .collect();
             out.reorderable = needle.is_empty() && q.format == Format::Any;
@@ -308,14 +344,15 @@ pub fn page(store: &Store, idx: &Index, q: &Query) -> Page {
             Shelf::Recent => recent(now, first, b.added),
             Shelf::NewVolumes => idx.new_volumes.contains(&i),
             Shelf::Folder(f) => b.path.starts_with(f),
+            Shelf::Review => meta(i).is_some_and(|m| m.state == crate::meta::State::Review),
             Shelf::Queue | Shelf::Tidy | Shelf::Bookmarks => false,
         }
     };
     let list: Vec<usize> = (0..e.len())
-        .filter(|&i| on_shelf(i) && format_ok(i) && text_ok(i))
+        .filter(|&i| on_shelf(i) && format_ok(i) && text_ok(i) && tags_ok(i))
         .collect();
 
-    if needle.is_empty() && matches!(q.shelf, Shelf::All | Shelf::Reading) {
+    if needle.is_empty() && q.min_rating == 0 && matches!(q.shelf, Shelf::All | Shelf::Reading) {
         let mut reading: Vec<usize> = list
             .iter()
             .copied()
@@ -388,6 +425,12 @@ pub fn page(store: &Store, idx: &Index, q: &Query) -> Page {
             None => e[it.books[0]].rating as u32 * 10,
         }
     };
+    if q.min_rating > 0 {
+        let min = q.min_rating as u32 * 10;
+        // a series counts by its own rating, else the average of its rated volumes;
+        // a book alone by its own
+        items.retain(|it| rating(it) >= min);
+    }
     match q.sort {
         Sort::Recent => items.sort_by_cached_key(|it| {
             let last = it.books.iter().map(|&i| st[i].last).max().unwrap_or(0);
@@ -703,6 +746,31 @@ mod tests {
             },
         );
         assert_eq!(hidden.items.len(), 1);
+    }
+
+    #[test]
+    fn minimum_rating_filters_books_and_series() {
+        let mut s = store(&["/m/A/A 1.zip", "/m/A/A 2.zip", "/m/B.zip", "/m/C.zip"]);
+        s.entries[0].rating = 5; // series A averages 5 until it has its own rating
+        s.entries[2].rating = 3;
+        s.touch();
+        let idx = Index::build(&s);
+        let q = |min| Query {
+            min_rating: min,
+            ..Default::default()
+        };
+        assert_eq!(page(&s, &idx, &q(0)).items.len(), 3);
+        assert_eq!(page(&s, &idx, &q(3)).items.len(), 2);
+        assert_eq!(page(&s, &idx, &q(4)).items.len(), 1);
+        let g = s.entries[0].group.clone();
+        s.series_ratings.insert(g, 2);
+        s.touch();
+        let idx = Index::build(&s);
+        assert_eq!(
+            page(&s, &idx, &q(4)).items.len(),
+            0,
+            "own series rating wins"
+        );
     }
 
     #[test]

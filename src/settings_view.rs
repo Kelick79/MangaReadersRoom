@@ -13,13 +13,15 @@ use manga_readers_room::i18n::{self, t, tf};
 use manga_readers_room::layout::ViewMode;
 use manga_readers_room::settings::{
     Backdrop, ClickZones, DEFAULT_HIGH_QUALITY, DEFAULT_SHARPEN, Fit, NextVolume, Resume, Startup,
-    Store, TextFont, TextTheme, UiTheme, ViewPrefs, WheelMode,
+    Store, TextTheme, UiTheme, ViewPrefs, WheelMode,
 };
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum Tab {
     #[default]
     View,
+    /// "AI 도서 정보": its own tab near the top, so it is easy to find.
+    BookInfo,
     Controls,
     Saving,
     Novel,
@@ -34,6 +36,9 @@ pub struct SettingsUi {
     /// The tab whose "restore defaults" button was pressed once and awaits a second press.
     confirm_reset: Option<Tab>,
     more: bool,
+    /// Draw attention to the AI switch (opened from the series info panel).
+    pub highlight_ai: Option<std::time::Instant>,
+    confirm_meta_clear: bool,
 }
 
 pub enum Request {
@@ -41,6 +46,15 @@ pub enum Request {
     RemoveRoot(PathBuf),
     ClearHistory,
     OpenDataFolder,
+    /// Look up every series without information now.
+    MetaFindNow,
+    /// Forget every lookup (the reader's own edits stay).
+    MetaClearAll,
+    /// Look for the AI CLIs again and run a tiny test call.
+    MetaCheckAi,
+    MetaRedetect,
+    /// The online/AI switches or the CLI changed.
+    MetaPrefsChanged,
 }
 
 #[derive(Default)]
@@ -101,6 +115,7 @@ pub fn show(
                     ui.add_space(12.0);
                     for (tab, icon, key) in [
                         (Tab::View, "📖", "set.tab.view"),
+                        (Tab::BookInfo, "✨", "set.tab.info"),
                         (Tab::Controls, "🖱", "set.tab.controls"),
                         (Tab::Saving, "💾", "set.tab.saving"),
                         (Tab::Novel, "📝", "set.tab.novel"),
@@ -134,6 +149,7 @@ pub fn show(
                                 })
                                 .show(ui, |ui| match st.tab {
                                     Tab::View => view_tab(ui, st, store, filters),
+                                    Tab::BookInfo => info_tab(ui, st, store, &mut out),
                                     Tab::Controls => controls_tab(ui, st, store),
                                     Tab::Saving => saving_tab(ui, st, store, &mut out),
                                     Tab::Novel => novel_tab(ui, st, store),
@@ -197,6 +213,7 @@ fn view_tab(ui: &mut egui::Ui, st: &mut SettingsUi, store: &mut Store, filters: 
             &[
                 (ViewMode::Single, t("view.single")),
                 (ViewMode::Double, t("view.double")),
+                (ViewMode::Scroll, t("view.scroll")),
             ],
         );
     });
@@ -439,14 +456,7 @@ fn novel_tab(ui: &mut egui::Ui, st: &mut SettingsUi, store: &mut Store) {
         );
     });
     ui_kit::row(ui, t("set.novel.font"), None, |ui| {
-        ui_kit::segmented(
-            ui,
-            &mut s.font,
-            &[
-                (TextFont::Serif, t("txt.serif")),
-                (TextFont::Sans, t("txt.sans")),
-            ],
-        );
+        crate::text_view::font_picker(ui, s, 220.0);
     });
     for (label, val, range, step) in [
         (t("txt.size"), &mut s.size, 12.0..=40.0, 1.0),
@@ -465,9 +475,10 @@ fn novel_tab(ui: &mut egui::Ui, st: &mut SettingsUi, store: &mut Store) {
     sw(ui, t("txt.indent"), None, &mut s.indent);
     if reset_button(ui, st, Tab::Novel, t("set.reset.novel_tip")) {
         // keep a font file the user picked; it is not a "taste" setting
-        let font = s.custom_font.take();
+        let (font, index) = (s.custom_font.take(), s.custom_font_index);
         *s = Default::default();
         s.custom_font = font;
+        s.custom_font_index = index;
     }
 }
 
@@ -562,4 +573,239 @@ fn fit_name(f: Fit) -> &'static str {
         Fit::Height => "fit.height",
         Fit::Original => "fit.original",
     })
+}
+
+/// "AI 도서 정보": online lookup, the AI step and what is sent.
+fn info_tab(ui: &mut egui::Ui, st: &mut SettingsUi, store: &mut Store, out: &mut Outcome) {
+    use manga_readers_room::meta::{CliKind, State};
+    let p = ui_kit::pal(ui);
+    let before = store.meta_prefs.clone();
+    ui.add_space(8.0);
+    ui.label(
+        egui::RichText::new(t("set.info.intro"))
+            .size(13.0)
+            .color(p.dim),
+    );
+
+    ui_kit::section(ui, t("set.info.sec.online"));
+    ui_kit::row(
+        ui,
+        t("set.info.online"),
+        Some(t("set.info.online_desc")),
+        |ui| {
+            ui_kit::switch(ui, &mut store.meta_prefs.online);
+        },
+    );
+
+    ui_kit::section(ui, t("set.info.sec.ai"));
+    let found = store.meta.clis.clone();
+    let flash = st
+        .highlight_ai
+        .is_some_and(|t0| t0.elapsed() < std::time::Duration::from_secs(3));
+    if flash {
+        ui.ctx().request_repaint();
+    }
+    let desc = if found.is_empty() {
+        t("set.info.ai_none").to_string()
+    } else {
+        tf(
+            "set.info.ai_found",
+            &[&found
+                .iter()
+                .map(|c| c.name())
+                .collect::<Vec<_>>()
+                .join(", ")],
+        )
+    };
+    let row_top = ui.cursor().top();
+    ui_kit::row(ui, t("set.info.ai"), Some(&desc), |ui| {
+        if found.is_empty() {
+            // Shown off while there is nothing to run; the saved choice stays.
+            ui.add_enabled_ui(false, |ui| ui_kit::switch(ui, &mut false));
+        } else {
+            ui_kit::switch(ui, &mut store.meta_prefs.ai);
+        }
+    });
+    if flash {
+        let r = egui::Rect::from_min_max(
+            egui::pos2(ui.min_rect().left() - 6.0, row_top),
+            egui::pos2(ui.min_rect().right() + 6.0, ui.cursor().top()),
+        );
+        ui.painter().rect_stroke(
+            r,
+            8,
+            egui::Stroke::new(2.0, p.accent),
+            egui::StrokeKind::Outside,
+        );
+    }
+    if found.is_empty() {
+        install_help(ui, store, out, p.dim);
+    }
+    if found.len() > 1 || store.meta_prefs.cli.is_some() {
+        ui_kit::row(ui, t("set.info.cli"), None, |ui| {
+            let mut c = store.meta_prefs.cli;
+            egui::ComboBox::from_id_salt("meta-cli")
+                .selected_text(c.map(|k| k.name()).unwrap_or(t("set.info.cli_auto")))
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut c, None, t("set.info.cli_auto"));
+                    for k in [CliKind::Claude, CliKind::Codex] {
+                        ui.selectable_value(&mut c, Some(k), k.name());
+                    }
+                });
+            store.meta_prefs.cli = c;
+        });
+    }
+    let active = store
+        .meta_prefs
+        .cli
+        .or_else(|| found.first().copied())
+        .unwrap_or(CliKind::Claude);
+    ui_kit::row(
+        ui,
+        &tf("set.info.model", &[active.name()]),
+        Some(&tf("set.info.model_desc", &[active.default_model()])),
+        |ui| {
+            let m = match active {
+                CliKind::Claude => &mut store.meta_prefs.claude_model,
+                CliKind::Codex => &mut store.meta_prefs.codex_model,
+            };
+            ui.add(egui::TextEdit::singleline(m).desired_width(150.0));
+        },
+    );
+    ui_kit::row(
+        ui,
+        t("set.info.daily"),
+        Some(t("set.info.daily_desc")),
+        |ui| {
+            ui.add(egui::DragValue::new(&mut store.meta_prefs.daily_ai_calls).range(0..=100));
+            ui.label(
+                egui::RichText::new(tf(
+                    "set.info.used_today",
+                    &[&store.meta.ai_calls_today().to_string()],
+                ))
+                .size(12.0)
+                .color(p.dim),
+            );
+        },
+    );
+    ui.horizontal(|ui| {
+        ui.add_enabled_ui(!store.meta.checking, |ui| {
+            if ui.button(t("set.info.check")).clicked() {
+                out.requests.push(Request::MetaCheckAi);
+            }
+        });
+        if store.meta.checking {
+            ui.spinner();
+        } else if let Some((ok, msg)) = &store.meta.ai_note {
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(msg)
+                        .size(12.0)
+                        .color(if *ok { p.dim } else { p.accent }),
+                )
+                .wrap(),
+            );
+        }
+    });
+    ui.add_space(4.0);
+    ui.label(
+        egui::RichText::new(t("set.info.privacy"))
+            .size(12.0)
+            .color(p.dim),
+    );
+
+    ui_kit::section(ui, t("set.info.sec.reading"));
+    ui_kit::row(
+        ui,
+        t("set.info.direction"),
+        Some(t("set.info.direction_desc")),
+        |ui| {
+            ui_kit::switch(ui, &mut store.meta_prefs.auto_direction);
+        },
+    );
+
+    ui_kit::section(ui, t("set.info.sec.found"));
+    let count = |s: State| store.meta.series.values().filter(|m| m.state == s).count();
+    ui.label(
+        egui::RichText::new(tf(
+            "set.info.counts",
+            &[
+                &count(State::Found).to_string(),
+                &count(State::Review).to_string(),
+                &(count(State::NotFound) + count(State::Skipped)).to_string(),
+            ],
+        ))
+        .size(13.0),
+    );
+    ui.horizontal(|ui| {
+        ui.add_enabled_ui(store.meta_prefs.online, |ui| {
+            if ui.button(t("set.info.find_now")).clicked() {
+                out.requests.push(Request::MetaFindNow);
+            }
+        });
+        let label = if st.confirm_meta_clear {
+            t("set.info.clear_confirm")
+        } else {
+            t("set.info.clear")
+        };
+        if ui.button(label).clicked() {
+            if st.confirm_meta_clear {
+                out.requests.push(Request::MetaClearAll);
+                st.confirm_meta_clear = false;
+            } else {
+                st.confirm_meta_clear = true;
+            }
+        }
+    });
+    ui.add_space(6.0);
+    ui.label(
+        egui::RichText::new(t("set.info.sources"))
+            .size(11.0)
+            .color(p.dim),
+    );
+    if store.meta_prefs != before {
+        out.changed = true;
+        out.requests.push(Request::MetaPrefsChanged);
+    }
+}
+
+/// No CLI on this PC: say what the AI option needs and where to get it.
+fn install_help(ui: &mut egui::Ui, store: &Store, out: &mut Outcome, dim: egui::Color32) {
+    ui.add(
+        egui::Label::new(
+            egui::RichText::new(t("set.info.install_intro"))
+                .size(12.0)
+                .color(dim),
+        )
+        .wrap(),
+    );
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .link(t("set.info.install_claude"))
+            .on_hover_text(manga_readers_room::meta::ai::CLAUDE_INSTALL)
+            .clicked()
+        {
+            manga_readers_room::meta::ai::open_link(&manga_readers_room::meta::ai::claude_install_url());
+        }
+        ui.add_space(4.0);
+        ui.label(egui::RichText::new("·").color(dim));
+        ui.add_space(4.0);
+        if ui
+            .link(t("set.info.install_codex"))
+            .on_hover_text(manga_readers_room::meta::ai::CODEX_INSTALL)
+            .clicked()
+        {
+            manga_readers_room::meta::ai::open_link(manga_readers_room::meta::ai::CODEX_INSTALL);
+        }
+        ui.add_space(8.0);
+        ui.add_enabled_ui(!store.meta.detecting, |ui| {
+            if ui.button(t("set.info.redetect")).clicked() {
+                out.requests.push(Request::MetaRedetect);
+            }
+        });
+        if store.meta.detecting {
+            ui.spinner();
+        }
+    });
+    ui.add_space(4.0);
 }
