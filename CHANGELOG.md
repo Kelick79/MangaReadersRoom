@@ -9,6 +9,33 @@ version adds features and a patch version polishes them.
 
 ## [Unreleased]
 
+Libraries on external drives are safe.
+
+### Fixed
+- **An unplugged drive no longer empties the library.** Starting the app
+  without the external drive used to drop every book on it from the
+  library, losing ratings and hidden books, and plugging it back in showed
+  them all as "recently added". Now a library folder that cannot be read is
+  left alone: its books are greyed out with "Not connected", keep every
+  record, and come back as they were.
+
+### Added
+- **The drive coming back is noticed** within a few seconds, and the
+  library rescans by itself. Only the missing folders are checked, so a
+  sleeping drive is never woken.
+- **Another drive letter is followed** (Windows): the drive is recognised
+  by its volume serial number and every record follows the folder. A folder
+  that moved can also be pointed to by hand with **Change location…**.
+- **Moved or renamed books keep their records.** A book that disappears
+  from one place and turns up in another, looking the same on disk, keeps
+  its progress, rating, bookmarks and series information.
+- **Books deleted outside the app** leave the shelves but keep their
+  records under **Needs tidying → Not found**, where they can be forgotten
+  one by one or all at once (with undo). Nothing is forgotten on its own.
+- **A library folder can be removed with all its records** (a drive that
+  is gone for good): right-click the folder or use Settings → General. A
+  second click confirms, and the notice offers undo.
+
 Planned next: automatic two-page pairing suggestions, reading history.
 
 ## [0.4.0] - 2026-12-07

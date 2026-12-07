@@ -35,6 +35,19 @@ pub struct Entry {
     /// The reader's own rating, 1 to 5 stars; 0 = not rated.
     #[serde(default)]
     pub rating: u8,
+    /// Unix seconds when a scan of its (connected) library folder first missed it; 0 =
+    /// on disk. A missing book leaves every shelf but "정리 필요" and keeps its records,
+    /// so it comes back as it was if it turns up again.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub missing: u64,
+    /// What the book looks like on disk (size and time, or picture count and sizes),
+    /// to recognise it after it was moved or renamed. 0 = not known yet.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub fp: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 impl Entry {
@@ -50,6 +63,8 @@ impl Entry {
             group: id.group,
             hidden: false,
             rating: 0,
+            missing: 0,
+            fp: 0,
         }
     }
 
@@ -224,18 +239,18 @@ pub fn book_exists(path: &Path) -> bool {
 /// what each archive holds (empty = one book), so only new archives are opened.
 /// Returns the archives probed this time.
 pub fn expand_archives(
-    found: &mut Vec<(PathBuf, Kind)>,
+    found: &mut Vec<(PathBuf, Kind, u64)>,
     probed: &HashMap<String, Vec<String>>,
 ) -> HashMap<String, Vec<String>> {
     let mut fresh = HashMap::new();
     let mut out = Vec::with_capacity(found.len());
-    for (p, k) in found.drain(..) {
+    for (p, k, fp) in found.drain(..) {
         let is_archive = p
             .file_name()
             .and_then(|n| n.to_str())
             .is_some_and(|n| source::has_ext(n, ARCHIVE_EXTS));
         if !is_archive {
-            out.push((p, k));
+            out.push((p, k, fp));
             continue;
         }
         let key = p.to_string_lossy().into_owned();
@@ -248,9 +263,12 @@ pub fn expand_archives(
             }
         };
         if vols.is_empty() {
-            out.push((p, k));
+            out.push((p, k, fp));
         } else {
-            out.extend(vols.iter().map(|f| (p.join(f), Kind::Comic)));
+            out.extend(
+                vols.iter()
+                    .map(|f| (p.join(f), Kind::Comic, fingerprint(&[fp, hash_str(f)]))),
+            );
         }
     }
     *found = out;
@@ -330,7 +348,7 @@ pub fn neighbour_volume(entries: &[Entry], path: &Path, delta: isize) -> Option<
     let key = series_key(path);
     let mut vols: Vec<&Entry> = entries
         .iter()
-        .filter(|e| e.kind == Kind::Comic && e.group == key)
+        .filter(|e| e.kind == Kind::Comic && e.group == key && (e.missing == 0 || e.path == path))
         .collect();
     vols.sort_by(|a, b| {
         a.volume
@@ -420,18 +438,45 @@ fn is_image_folder(dir: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// Walk a library folder (up to `max_depth` levels) and return every book in it.
-pub fn scan(root: &Path, max_depth: usize) -> Vec<(PathBuf, Kind)> {
+/// Walk a library folder (up to `max_depth` levels) and return every book in it, with
+/// its fingerprint (see [`Entry::fp`]).
+pub fn scan(root: &Path, max_depth: usize) -> Vec<(PathBuf, Kind, u64)> {
     let mut out = Vec::new();
     walk(root, max_depth, &mut out);
     out
 }
 
-fn walk(dir: &Path, depth: usize, out: &mut Vec<(PathBuf, Kind)>) {
+/// Mix numbers into a fingerprint; never 0 (0 means "not known").
+pub fn fingerprint(parts: &[u64]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for &p in parts {
+        for b in p.to_le_bytes() {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    h | 1
+}
+
+fn hash_str(s: &str) -> u64 {
+    fingerprint(&s.bytes().map(u64::from).collect::<Vec<_>>())
+}
+
+fn file_print(m: &std::fs::Metadata) -> u64 {
+    let secs = m
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    fingerprint(&[m.len(), secs])
+}
+
+fn walk(dir: &Path, depth: usize, out: &mut Vec<(PathBuf, Kind, u64)>) {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return;
     };
-    let mut images = 0;
+    let (mut images, mut image_bytes) = (0u64, 0u64);
     let mut subdirs = Vec::new();
     for e in rd.filter_map(|e| e.ok()) {
         let p = e.path();
@@ -444,20 +489,29 @@ fn walk(dir: &Path, depth: usize, out: &mut Vec<(PathBuf, Kind)>) {
         let Ok(ft) = e.file_type() else { continue };
         if ft.is_dir() {
             subdirs.push(p);
-        } else if source::has_ext(&name, ARCHIVE_EXTS) {
-            out.push((p, Kind::Comic));
+            continue;
+        }
+        // on Windows the directory listing already holds size and time: no extra reads
+        let print = || e.metadata().map(|m| file_print(&m)).unwrap_or(0);
+        if source::has_ext(&name, ARCHIVE_EXTS) {
+            out.push((p, Kind::Comic, print()));
         } else if source::has_ext(&name, source::PDF_EXTS) {
             // the text-layer check runs afterwards, only for PDFs not seen before
-            out.push((p, Kind::Comic));
+            out.push((p, Kind::Comic, print()));
         } else if source::has_ext(&name, &["txt"]) {
-            out.push((p, Kind::Novel));
+            out.push((p, Kind::Novel, print()));
         } else if source::has_ext(&name, IMAGE_EXTS) {
             images += 1;
+            image_bytes += e.metadata().map(|m| m.len()).unwrap_or(0);
         }
     }
     // A folder full of images is itself a book (one chapter or volume).
     if images >= 3 {
-        out.push((dir.to_path_buf(), Kind::Comic));
+        out.push((
+            dir.to_path_buf(),
+            Kind::Comic,
+            fingerprint(&[images, image_bytes]),
+        ));
     }
     if depth > 0 {
         for d in subdirs {
@@ -731,7 +785,10 @@ mod tests {
         std::fs::write(root.join("readme.md"), b"x").unwrap();
         let mut found: Vec<String> = scan(&root, 3)
             .into_iter()
-            .map(|(p, k)| format!("{}:{:?}", p.file_name().unwrap().to_string_lossy(), k))
+            .map(|(p, k, fp)| {
+                assert_ne!(fp, 0);
+                format!("{}:{:?}", p.file_name().unwrap().to_string_lossy(), k)
+            })
             .collect();
         found.sort();
         assert_eq!(found, ["a.cbz:Comic", "ch1:Comic", "n.txt:Novel"]);

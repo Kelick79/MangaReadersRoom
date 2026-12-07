@@ -330,6 +330,15 @@ pub struct Store {
     /// "AI Smart 도서 정보" switches.
     #[serde(default)]
     pub meta_prefs: crate::meta::MetaPrefs,
+    /// Volume serial numbers of the drives library folders are on (Windows), by folder,
+    /// recorded while they could be read: they find a drive that came back under
+    /// another letter.
+    #[serde(default)]
+    pub root_serials: HashMap<String, u32>,
+    /// Library folders (and folders of books opened on their own) that cannot be read
+    /// right now: their books are greyed out, never forgotten. Checked in the background.
+    #[serde(skip)]
+    pub places: HashMap<PathBuf, crate::presence::Place>,
     /// Looked-up series information (its own file, `metadata.json`).
     #[serde(skip)]
     pub meta: crate::meta::MetaStore,
@@ -591,6 +600,335 @@ impl Store {
     pub fn key(book: &Path) -> String {
         book.to_string_lossy().into_owned()
     }
+
+    /// Why a book cannot be opened right now: its drive is unplugged or its library
+    /// folder is gone. `None` when its folder can be read.
+    pub fn place_of(&self, book: &Path) -> Option<crate::presence::Place> {
+        self.places
+            .iter()
+            .filter(|(d, p)| **p != crate::presence::Place::Online && book.starts_with(d))
+            .map(|(_, p)| *p)
+            .next()
+    }
+
+    /// A library folder now lives at `new` (another drive letter, renamed, moved):
+    /// every record under `old` (books, reading state, bookmarks, ratings, stacks, book
+    /// information) follows it. Returns the books moved, (old, new).
+    pub fn rebase(&mut self, old: &Path, new: &Path) -> Vec<(PathBuf, PathBuf)> {
+        let (o, n) = (old.to_path_buf(), new.to_path_buf());
+        let path = move |x: &Path| {
+            x.strip_prefix(&o).ok().map(|r| {
+                if r.as_os_str().is_empty() {
+                    n.clone()
+                } else {
+                    n.join(r)
+                }
+            })
+        };
+        let (os, ns) = (Self::key(old), Self::key(new));
+        let group = move |g: &str| rebase_group(g, &os, &ns);
+        self.remap(&path, &group)
+    }
+
+    /// Books found moved or renamed on disk (old path to new): their records follow,
+    /// and a stack whose books all moved into one new stack takes its own records (series
+    /// rating, view settings, volume order, book information) along.
+    pub fn move_books(&mut self, map: &HashMap<PathBuf, PathBuf>) -> Vec<(PathBuf, PathBuf)> {
+        if map.is_empty() {
+            return Vec::new();
+        }
+        let old_group: HashMap<PathBuf, String> = self
+            .entries
+            .iter()
+            .filter(|e| map.contains_key(&e.path))
+            .map(|e| (e.path.clone(), e.group.clone()))
+            .collect();
+        let moved = self.remap(&|p: &Path| map.get(p).cloned(), &|_: &str| None);
+        let now: HashMap<&Path, &str> = self
+            .entries
+            .iter()
+            .map(|e| (e.path.as_path(), e.group.as_str()))
+            .collect();
+        let in_use: std::collections::HashSet<&str> = now.values().copied().collect();
+        // old group -> the one new group its books went to (None: they split up)
+        let mut to: HashMap<String, Option<String>> = HashMap::new();
+        for (o, n) in &moved {
+            let (Some(og), Some(ng)) = (old_group.get(o), now.get(n.as_path())) else {
+                continue;
+            };
+            to.entry(og.clone())
+                .and_modify(|t| {
+                    if t.as_deref() != Some(*ng) {
+                        *t = None;
+                    }
+                })
+                .or_insert_with(|| Some(ng.to_string()));
+        }
+        let groups: HashMap<String, String> = to
+            .into_iter()
+            .filter_map(|(o, n)| {
+                n.filter(|n| *n != o && !in_use.contains(o.as_str()))
+                    .map(|n| (o, n))
+            })
+            .collect();
+        if !groups.is_empty() {
+            self.remap(&|_: &Path| None, &|g: &str| groups.get(g).cloned());
+        }
+        moved
+    }
+
+    /// "기록 지우기": forget the books `book` picks (and, for a library folder, the
+    /// folder itself): reading state, bookmarks, ratings, stacks no other book is in and
+    /// their book information. Returns everything removed, for "되돌리기".
+    pub fn forget(&mut self, book: &dyn Fn(&Path) -> bool, folder: Option<&Path>) -> Forgotten {
+        let mut f = Forgotten::default();
+        let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.entries)
+            .into_iter()
+            .partition(|e| book(&e.path));
+        self.entries = kept;
+        let in_use: std::collections::HashSet<&str> =
+            self.entries.iter().map(|e| e.group.as_str()).collect();
+        let fk = folder.map(Self::key);
+        let group_gone = |g: &str| {
+            (gone.iter().any(|e| e.group == g) && !in_use.contains(g))
+                || fk
+                    .as_deref()
+                    .is_some_and(|k| rebase_group(g, k, k).is_some())
+        };
+        fn take<V: Clone>(
+            m: &mut HashMap<String, V>,
+            pick: impl Fn(&str) -> bool,
+        ) -> Vec<(String, V)> {
+            let keys: Vec<String> = m.keys().filter(|k| pick(k)).cloned().collect();
+            keys.into_iter()
+                .filter_map(|k| m.remove(&k).map(|v| (k, v)))
+                .collect()
+        }
+        let by_path = |k: &str| book(Path::new(k));
+        f.books = take(&mut self.books, by_path);
+        f.overrides = take(&mut self.series_overrides, by_path);
+        f.series = take(&mut self.series, group_gone);
+        f.ratings = take(&mut self.series_ratings, group_gone);
+        f.volume_order = take(&mut self.volume_order, group_gone);
+        f.meta = take(&mut self.meta.series, group_gone);
+        if !f.meta.is_empty() {
+            self.meta.save();
+        }
+        let (bm, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut self.bookmarks)
+            .into_iter()
+            .partition(|b| book(&b.book));
+        (f.bookmarks, self.bookmarks) = (bm, keep);
+        f.queue = self.queue.iter().filter(|q| book(q)).cloned().collect();
+        self.queue.retain(|q| !book(q));
+        self.pdf_checked.retain(|p| !book(p));
+        self.archives.retain(|k, _| !by_path(k));
+        if let Some(dir) = folder {
+            f.roots = self
+                .roots
+                .iter()
+                .filter(|r| r.starts_with(dir))
+                .cloned()
+                .collect();
+            self.roots.retain(|r| !r.starts_with(dir));
+            f.excluded = self
+                .excluded
+                .iter()
+                .filter(|r| r.starts_with(dir))
+                .cloned()
+                .collect();
+            self.excluded.retain(|r| !r.starts_with(dir));
+            f.serials = take(&mut self.root_serials, |k| Path::new(k).starts_with(dir));
+            self.places.retain(|p, _| !p.starts_with(dir));
+        }
+        f.entries = gone;
+        self.regroup();
+        self.touch();
+        f
+    }
+
+    /// Put back what [`Store::forget`] removed.
+    pub fn restore(&mut self, f: Forgotten) {
+        let known: std::collections::HashSet<PathBuf> =
+            self.entries.iter().map(|e| e.path.clone()).collect();
+        self.entries
+            .extend(f.entries.into_iter().filter(|e| !known.contains(&e.path)));
+        self.books.extend(f.books);
+        self.series_overrides.extend(f.overrides);
+        self.series.extend(f.series);
+        self.series_ratings.extend(f.ratings);
+        self.volume_order.extend(f.volume_order);
+        if !f.meta.is_empty() {
+            self.meta.series.extend(f.meta);
+            self.meta.save();
+        }
+        self.bookmarks.extend(f.bookmarks);
+        self.queue.extend(f.queue);
+        self.roots.extend(f.roots);
+        self.excluded.extend(f.excluded);
+        self.root_serials.extend(f.serials);
+        dedup_paths(&mut self.roots);
+        dedup_paths(&mut self.queue);
+        self.regroup();
+        self.touch();
+    }
+
+    /// Rewrite every record that names a book, a folder or a stack. `path` gives a
+    /// path's new place and `group` a stack's new key (`None` = unchanged). A record
+    /// already at the new place is never overwritten. Returns the books moved.
+    fn remap(
+        &mut self,
+        path: &dyn Fn(&Path) -> Option<PathBuf>,
+        group: &dyn Fn(&str) -> Option<String>,
+    ) -> Vec<(PathBuf, PathBuf)> {
+        let p = |x: &PathBuf| path(x).unwrap_or_else(|| x.clone());
+        let pk = |k: &str| path(Path::new(k)).map(|n| Self::key(&n));
+        let mut moved = Vec::new();
+        let mut moved_idx = std::collections::HashSet::new();
+        for (i, e) in self.entries.iter_mut().enumerate() {
+            if let Some(n) = path(&e.path) {
+                moved.push((e.path.clone(), n.clone()));
+                moved_idx.insert(i);
+                e.path = n;
+                e.refresh();
+            }
+        }
+        if !moved.is_empty() {
+            // a book already known at the new place (its folder was added again) gives way
+            // to the moved record, which carries the rating, hiding and date added
+            let landed: std::collections::HashSet<PathBuf> =
+                moved.iter().map(|(_, n)| n.clone()).collect();
+            let mut seen = std::collections::HashSet::new();
+            let mut i = 0;
+            self.entries.retain(|e| {
+                let keep = if moved_idx.contains(&i) {
+                    seen.insert(e.path.clone())
+                } else {
+                    !landed.contains(&e.path)
+                };
+                i += 1;
+                keep
+            });
+        }
+        for r in &mut self.roots {
+            *r = p(r);
+        }
+        for x in &mut self.excluded {
+            *x = p(x);
+        }
+        for q in &mut self.queue {
+            *q = p(q);
+        }
+        for b in &mut self.bookmarks {
+            b.book = p(&b.book);
+        }
+        for x in self.volume_order.values_mut().flatten() {
+            *x = p(x);
+        }
+        for x in self
+            .library_ui
+            .open_folders
+            .iter_mut()
+            .chain(&mut self.library_ui.closed_roots)
+        {
+            *x = p(x);
+        }
+        self.pdf_checked = std::mem::take(&mut self.pdf_checked)
+            .into_iter()
+            .map(|x| p(&x))
+            .collect();
+        let places = std::mem::take(&mut self.places);
+        for (k, v) in places {
+            if path(&k).is_none() {
+                self.places.insert(k, v);
+            }
+        }
+        rekey(&mut self.books, pk);
+        rekey(&mut self.archives, pk);
+        rekey(&mut self.root_serials, pk);
+        rekey(&mut self.series_overrides, pk);
+        for (g, _) in self.series_overrides.values_mut() {
+            if let Some(n) = group(g) {
+                *g = n;
+            }
+        }
+        rekey(&mut self.series, group);
+        rekey(&mut self.series_ratings, group);
+        rekey(&mut self.volume_order, group);
+        if rekey(&mut self.meta.series, group) {
+            self.meta.save();
+        }
+        dedup_paths(&mut self.roots);
+        dedup_paths(&mut self.queue);
+        self.regroup();
+        self.touch();
+        moved
+    }
+}
+
+/// What "기록 지우기" removed, kept for "되돌리기".
+#[derive(Clone, Debug, Default)]
+pub struct Forgotten {
+    pub entries: Vec<crate::library::Entry>,
+    books: Vec<(String, BookState)>,
+    overrides: Vec<(String, (String, String))>,
+    series: Vec<(String, SeriesPrefs)>,
+    ratings: Vec<(String, u8)>,
+    volume_order: Vec<(String, Vec<PathBuf>)>,
+    meta: Vec<(String, crate::meta::SeriesMeta)>,
+    bookmarks: Vec<Bookmark>,
+    queue: Vec<PathBuf>,
+    roots: Vec<PathBuf>,
+    excluded: Vec<PathBuf>,
+    serials: Vec<(String, u32)>,
+}
+
+/// Move map keys that `f` renames; a key already taken keeps its value (the old one
+/// stays where it was). Returns whether anything moved.
+fn rekey<V>(m: &mut HashMap<String, V>, f: impl Fn(&str) -> Option<String>) -> bool {
+    let moves: Vec<(String, String)> = m
+        .keys()
+        .filter_map(|k| f(k).filter(|n| n != k).map(|n| (k.clone(), n)))
+        .collect();
+    let mut any = false;
+    for (k, n) in moves {
+        if m.contains_key(&n) {
+            continue;
+        }
+        if let Some(v) = m.remove(&k) {
+            m.insert(n, v);
+            any = true;
+        }
+    }
+    any
+}
+
+fn dedup_paths(v: &mut Vec<PathBuf>) {
+    let mut seen = std::collections::HashSet::new();
+    v.retain(|p| seen.insert(p.clone()));
+}
+
+/// A stack key under folder `old`, moved under `new`. Keys are "<folder>|<series>"
+/// (folder lowercased), "one:<book path>" or "zip:<archive path, lowercased>".
+pub fn rebase_group(g: &str, old: &str, new: &str) -> Option<String> {
+    let (tag, rest) = ["one:", "zip:"]
+        .iter()
+        .find_map(|t| g.strip_prefix(t).map(|r| (*t, r)))
+        .unwrap_or(("", g));
+    let head = rest.get(..old.len())?;
+    let tail = &rest[old.len()..];
+    let at_boundary =
+        old.ends_with(['/', '\\']) || tail.is_empty() || tail.starts_with(['/', '\\', '|']);
+    if !at_boundary {
+        return None;
+    }
+    let new = if head == old {
+        new.to_string()
+    } else if head == old.to_lowercase() {
+        new.to_lowercase()
+    } else {
+        return None;
+    };
+    Some(format!("{tag}{new}{tail}"))
 }
 
 pub fn now_secs() -> u64 {

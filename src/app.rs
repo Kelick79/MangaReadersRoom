@@ -1942,9 +1942,13 @@ impl App {
                     }
                 }
                 settings_view::Request::RemoveRoot(r) => {
-                    self.store.roots.retain(|x| x != &r);
-                    self.store.entries.retain(|e| !e.path.starts_with(&r));
-                    self.dirty = true;
+                    self.lib_action(ctx, library_view::Action::RemoveRoot(r));
+                }
+                settings_view::Request::ForgetRoot(r) => {
+                    self.lib_action(ctx, library_view::Action::ForgetRoot(r));
+                }
+                settings_view::Request::Relocate(r) => {
+                    self.lib_action(ctx, library_view::Action::Relocate(r));
                 }
                 settings_view::Request::ClearHistory => {
                     for b in self.store.books.values_mut() {

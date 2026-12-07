@@ -10,6 +10,8 @@ pub mod library;
 pub mod meta;
 pub mod naming;
 pub mod pdf;
+pub mod presence;
+pub mod rescan;
 pub mod settings;
 pub mod shelf;
 pub mod source;

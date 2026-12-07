@@ -86,6 +86,9 @@ pub enum Note {
     Duplicate(u32),
     /// Volume numbers missing between the first and last.
     Gaps(Vec<u32>),
+    /// Gone from a library folder that can be read (deleted, or moved out of the
+    /// library): kept with its records until the reader forgets it.
+    Missing,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -166,7 +169,7 @@ impl Index {
         // in stacks with at least one finished volume
         let mut by_group: HashMap<&str, Vec<usize>> = HashMap::new();
         for (i, e) in store.entries.iter().enumerate() {
-            if !e.hidden {
+            if !e.hidden && e.missing == 0 {
                 by_group.entry(e.group.as_str()).or_default().push(i);
             }
         }
@@ -187,6 +190,9 @@ impl Index {
         let mut tag_n: HashMap<&str, usize> = HashMap::new();
         let mut c = |s: Shelf| *idx.counts.entry(s).or_default() += 1;
         for (i, e) in store.entries.iter().enumerate() {
+            if e.missing != 0 {
+                continue; // on "정리 필요" only
+            }
             if e.hidden {
                 c(Shelf::Hidden);
                 continue;
@@ -289,10 +295,11 @@ pub fn page(store: &Store, idx: &Index, q: &Query) -> Page {
             .enumerate()
             .map(|(i, b)| (b.path.as_path(), i))
             .collect();
+        let missing_ok = q.shelf == Shelf::Tidy;
         out.items = store
             .volumes(group)
             .into_iter()
-            .filter(|b| b.hidden == hidden)
+            .filter(|b| b.hidden == hidden && (b.missing == 0 || missing_ok))
             .filter_map(|b| pos.get(b.path.as_path()).copied())
             .map(single)
             .collect();
@@ -311,7 +318,9 @@ pub fn page(store: &Store, idx: &Index, q: &Query) -> Page {
                 .queue
                 .iter()
                 .filter_map(|p| pos.get(p.as_path()).copied())
-                .filter(|&i| !e[i].hidden && text_ok(i) && format_ok(i) && tags_ok(i))
+                .filter(|&i| {
+                    !e[i].hidden && e[i].missing == 0 && text_ok(i) && format_ok(i) && tags_ok(i)
+                })
                 .map(single)
                 .collect();
             out.reorderable = needle.is_empty() && q.format == Format::Any;
@@ -335,6 +344,7 @@ pub fn page(store: &Store, idx: &Index, q: &Query) -> Page {
     let on_shelf = |i: usize| -> bool {
         let b = &e[i];
         match &q.shelf {
+            _ if b.missing != 0 => false,
             Shelf::Hidden => b.hidden,
             _ if b.hidden => false,
             Shelf::All => true,
@@ -371,7 +381,9 @@ pub fn page(store: &Store, idx: &Index, q: &Query) -> Page {
                 .queue
                 .iter()
                 .filter_map(|p| pos.get(p.as_path()).copied())
-                .filter(|&i| !e[i].hidden && !out.reading.contains(&i) && format_ok(i))
+                .filter(|&i| {
+                    !e[i].hidden && e[i].missing == 0 && !out.reading.contains(&i) && format_ok(i)
+                })
                 .take(2)
                 .collect();
         }
@@ -503,10 +515,34 @@ pub fn series_rating(store: &Store, group: &str, books: &[usize]) -> Option<(f32
 fn tidy(store: &Store, by_group: &HashMap<&str, Vec<usize>>) -> Vec<Item> {
     let e = &store.entries;
     let mut out = Vec::new();
+    // gone from disk, by stack: first, as they are what the reader may want to clear
+    let mut order: Vec<&str> = Vec::new();
+    let mut gone: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (i, b) in e.iter().enumerate() {
+        if b.missing != 0 {
+            gone.entry(b.group.as_str())
+                .or_insert_with(|| {
+                    order.push(b.group.as_str());
+                    Vec::new()
+                })
+                .push(i);
+        }
+    }
+    order.sort_unstable();
+    for g in order {
+        let mut books = gone.remove(g).unwrap_or_default();
+        books.sort_by(|&a, &b| e[a].path.cmp(&e[b].path));
+        out.push(Item {
+            group: (books.len() > 1).then(|| g.to_string()),
+            books,
+            note: Some(Note::Missing),
+        });
+    }
     // alone, beside a stack in the same folder
     let mut by_dir: HashMap<&Path, Vec<usize>> = HashMap::new();
     for (i, b) in e.iter().enumerate() {
         if !b.hidden
+            && b.missing == 0
             && let Some(d) = b.path.parent()
         {
             by_dir.entry(d).or_default().push(i);
@@ -589,7 +625,7 @@ fn folder_tree(store: &Store) -> Vec<FolderNode> {
     for root in &store.roots {
         let mut counts: BTreeMap<PathBuf, usize> = BTreeMap::new();
         let mut total = 0;
-        for b in store.entries.iter().filter(|b| !b.hidden) {
+        for b in store.entries.iter().filter(|b| !b.hidden && b.missing == 0) {
             let Ok(rel) = b.path.strip_prefix(root) else {
                 continue;
             };

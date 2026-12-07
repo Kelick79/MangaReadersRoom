@@ -20,6 +20,7 @@ use manga_readers_room::library::{self, Entry, Kind};
 use manga_readers_room::settings::{self, LibraryUi, Store, UiTheme};
 use manga_readers_room::shelf::{self, Format, Index, Item, Note, Page, Query, Shelf, Sort};
 use manga_readers_room::source;
+use manga_readers_room::{presence, rescan};
 
 #[path = "meta_view.rs"]
 mod meta_view;
@@ -135,14 +136,10 @@ enum Thumb {
 /// Covers kept on the GPU at once (about 0.36 MB each); the least recently shown go first.
 const MAX_THUMBS: usize = 600;
 
-/// What a background scan found: every book under the library folders, and which of the
-/// books already known are gone from disk.
-struct ScanResult {
-    found: Vec<(PathBuf, Kind)>,
-    missing: Vec<PathBuf>,
-    /// Archives opened for the first time, and the volume folders found in them.
-    probed: HashMap<String, Vec<String>>,
-}
+type ScanResult = rescan::Found;
+
+/// A quick look at whether the library folders can be read (drive plugged in or not).
+type PlaceCheck = (HashMap<PathBuf, presence::Place>, Vec<(PathBuf, PathBuf)>);
 
 struct ThumbQueue {
     queue: Mutex<VecDeque<PathBuf>>,
@@ -168,6 +165,15 @@ pub struct Background {
     scan_tx: Sender<ScanResult>,
     scan_rx: Receiver<ScanResult>,
     pub scanning: bool,
+    place_tx: Sender<PlaceCheck>,
+    place_rx: Receiver<PlaceCheck>,
+    place_busy: bool,
+    place_at: std::time::Instant,
+    /// Drive letters in use at the last check: a new one may be a drive come back.
+    drives: u32,
+    thumb_dir: PathBuf,
+    /// After a rescan: (books newly missing, books found moved), for a quiet notice.
+    pub scan_news: Option<(usize, usize)>,
     pdfq: Arc<PdfQueue>,
     pdf_rx: Receiver<(PathBuf, Kind)>,
     frame: u64,
@@ -255,6 +261,7 @@ impl Background {
                 })
                 .expect("spawn pdf check worker");
         }
+        let (place_tx, place_rx) = channel();
         Self {
             thumbs: HashMap::new(),
             q,
@@ -262,6 +269,13 @@ impl Background {
             scan_tx: stx,
             scan_rx: srx,
             scanning: false,
+            place_tx,
+            place_rx,
+            place_busy: false,
+            place_at: std::time::Instant::now(),
+            drives: presence::drive_mask(),
+            thumb_dir: settings::data_dir().join("thumbs"),
+            scan_news: None,
             frame: 0,
             pdfq,
             pdf_rx: prx,
@@ -303,44 +317,97 @@ impl Background {
 
     /// Scan the library folders on a background thread. Checking which known books are
     /// gone from disk happens there too, so a slow or sleeping drive never stalls the UI.
+    /// A folder that cannot be read (unplugged drive) is left alone: see `rescan`.
     pub fn rescan(&mut self, ctx: &egui::Context, store: &Store) {
         if store.roots.is_empty() || self.scanning {
             return;
         }
         self.scanning = true;
-        let roots = store.roots.clone();
-        let excluded = store.excluded.clone();
-        let known: Vec<PathBuf> = store.entries.iter().map(|e| e.path.clone()).collect();
-        let archives = store.archives.clone();
+        let input = rescan::Input::of(store);
         let (tx, ctx) = (self.scan_tx.clone(), ctx.clone());
         std::thread::spawn(move || {
-            let mut found: Vec<(PathBuf, Kind)> = roots
-                .iter()
-                .flat_map(|r| library::scan(r, 6))
-                .filter(|(p, _)| !excluded.iter().any(|x| p.starts_with(x)))
-                .collect();
-            let probed = library::expand_archives(&mut found, &archives);
-            let split = |p: &Path| {
-                let k = p.to_string_lossy();
-                probed
-                    .get(k.as_ref())
-                    .or_else(|| archives.get(k.as_ref()))
-                    .is_some_and(|v| !v.is_empty())
-            };
-            let seen: HashSet<&Path> = found.iter().map(|(p, _)| p.as_path()).collect();
-            let missing = known
-                .into_iter()
-                .filter(|p| {
-                    excluded.iter().any(|x| p.starts_with(x))
-                        || (!seen.contains(p.as_path()) && (split(p) || !library::book_exists(p)))
-                })
-                .collect();
-            let _ = tx.send(ScanResult {
-                found,
-                missing,
-                probed,
-            });
+            let _ = tx.send(rescan::scan(input));
             ctx.request_repaint();
+        });
+    }
+
+    /// While a library folder cannot be read, check every few seconds in the background
+    /// whether it came back (a drive plugged in, under the same or another letter). Only
+    /// those folders are looked at, so a sleeping drive is never woken; a folder that
+    /// goes away is noticed by the next scan or when a book in it does not open.
+    fn watch_places(&mut self, ctx: &egui::Context, store: &mut Store) -> bool {
+        const EVERY: std::time::Duration = std::time::Duration::from_secs(4);
+        let mut changed = false;
+        while let Ok((places, moved)) = self.place_rx.try_recv() {
+            self.place_busy = false;
+            if self.scanning {
+                continue; // the scan's own answer is newer
+            }
+            let back: Vec<PathBuf> = store
+                .places
+                .keys()
+                .filter(|k| store.roots.contains(k) && !places.contains_key(*k))
+                .cloned()
+                .collect();
+            for (k, v) in places {
+                if store.places.insert(k, v) != Some(v) {
+                    changed = true;
+                }
+            }
+            if !back.is_empty() || !moved.is_empty() {
+                // the scan sets the places afresh; until then the books stay greyed out
+                self.rescan(ctx, store);
+            }
+        }
+        let offline: Vec<PathBuf> = store
+            .roots
+            .iter()
+            .filter(|r| store.places.contains_key(*r))
+            .cloned()
+            .collect();
+        if offline.is_empty() || self.scanning {
+            return changed;
+        }
+        if !self.place_busy && self.place_at.elapsed() >= EVERY {
+            self.place_busy = true;
+            self.place_at = std::time::Instant::now();
+            let mask = presence::drive_mask();
+            let look = mask != self.drives;
+            self.drives = mask;
+            let serials = store.root_serials.clone();
+            let (tx, ctx2) = (self.place_tx.clone(), ctx.clone());
+            std::thread::spawn(move || {
+                let _ = tx.send(rescan::check_places(&offline, &serials, look));
+                ctx2.request_repaint();
+            });
+        }
+        ctx.request_repaint_after(EVERY);
+        if changed {
+            store.touch();
+        }
+        changed
+    }
+
+    /// Books that moved keep their covers: rename the cached pictures.
+    pub fn move_covers(&mut self, renamed: &[(PathBuf, PathBuf)]) {
+        if renamed.is_empty() {
+            return;
+        }
+        let dir = self.thumb_dir.clone();
+        let pairs = renamed.to_vec();
+        for (o, _) in &pairs {
+            self.thumbs.remove(o);
+        }
+        std::thread::spawn(move || {
+            for (o, n) in pairs {
+                let (from, to) = (
+                    dir.join(library::thumb_name(&o)),
+                    dir.join(library::thumb_name(&n)),
+                );
+                if from.is_file() && !to.exists() {
+                    let _ = std::fs::rename(from, to);
+                }
+            }
         });
     }
 
@@ -363,9 +430,15 @@ impl Background {
         }
         self.evict();
         let mut changed = false;
+        changed |= self.watch_places(ctx, store);
         while let Ok(r) = self.scan_rx.try_recv() {
             self.scanning = false;
-            changed |= merge_scan(store, r);
+            let m = rescan::merge(store, r);
+            changed |= m.changed;
+            self.move_covers(&m.renamed);
+            if m.newly_missing > 0 || m.relinked > 0 {
+                self.scan_news = Some((m.newly_missing, m.relinked));
+            }
             let unchecked: Vec<PathBuf> = store
                 .entries
                 .iter()
@@ -434,31 +507,6 @@ impl Background {
             _ => None,
         }
     }
-}
-
-/// Add newly found books (in one pass: thousands of books, no quadratic search) and drop
-/// the ones gone from disk. Hidden books stay known, so they do not come back.
-fn merge_scan(store: &mut Store, r: ScanResult) -> bool {
-    let mut changed = !r.probed.is_empty();
-    store.archives.extend(r.probed);
-    let known: HashSet<PathBuf> = store.entries.iter().map(|e| e.path.clone()).collect();
-    let now = settings::now_secs();
-    for (p, k) in r.found {
-        if !known.contains(&p) {
-            store.entries.push(Entry::new(&p, k, now));
-            changed = true;
-        }
-    }
-    if !r.missing.is_empty() {
-        let gone: HashSet<PathBuf> = r.missing.into_iter().collect();
-        store.entries.retain(|e| !gone.contains(&e.path));
-        store.queue.retain(|p| !gone.contains(p));
-        changed = true;
-    }
-    if changed {
-        store.regroup();
-    }
-    changed
 }
 
 fn load_thumb(dir: &Path, book: &Path) -> Option<ColorImage> {
@@ -722,6 +770,40 @@ fn paint_cover(ui: &egui::Ui, bg: &mut Background, rect: Rect, e: &Entry, l: &Lo
     );
 }
 
+/// A book that cannot be opened now: greyed out, with why ("연결 안 됨", "폴더 없음",
+/// "찾을 수 없음") along the bottom of the cover.
+fn paint_away(
+    p: &egui::Painter,
+    rect: Rect,
+    place: Option<presence::Place>,
+    missing: bool,
+    l: &Look,
+) {
+    let text = match place {
+        Some(presence::Place::Unplugged) => t("lib.unplugged"),
+        Some(presence::Place::FolderGone) => t("lib.folder_gone"),
+        _ if missing => t("lib.note_missing"),
+        _ => return,
+    };
+    p.rect_filled(rect, CornerRadius::same(3), l.bg.gamma_multiply(0.62));
+    let galley = p.layout(
+        text.to_string(),
+        FontId::proportional(10.5),
+        Color32::WHITE,
+        rect.width() - 12.0,
+    );
+    let band = Rect::from_min_max(
+        pos2(rect.left(), rect.bottom() - galley.size().y - 10.0),
+        rect.right_bottom(),
+    );
+    p.rect_filled(band, CornerRadius::same(3), Color32::from_black_alpha(170));
+    p.galley(
+        pos2(rect.center().x - galley.size().x / 2.0, band.top() + 5.0),
+        galley,
+        Color32::WHITE,
+    );
+}
+
 fn progress_bar(p: &egui::Painter, rect: Rect, f: f32, l: &Look) {
     p.rect_filled(rect, CornerRadius::same(2), l.track);
     if f > 0.0 {
@@ -774,6 +856,12 @@ pub enum Action {
     SaveUi(LibraryUi),
     /// Book information (AI Smart 도서 정보).
     Meta(MetaAct),
+    /// "기록 지우기": forget books gone from disk, with every record about them.
+    Forget(Vec<PathBuf>),
+    /// Take a library folder out of the library and forget every record under it.
+    ForgetRoot(PathBuf),
+    /// A library folder now lives somewhere else: pick where, records follow.
+    Relocate(PathBuf),
 }
 
 /// A cover being dragged to a new place (보기 예약, volumes of a series).
@@ -809,6 +897,8 @@ pub struct LibraryView {
     /// A folder opened from Explorer: once its books are on the shelf, open the series
     /// if they form just one.
     focus: Option<PathBuf>,
+    /// A "기록 지우기" button clicked once: the second click (same id) forgets.
+    confirm: Option<String>,
 }
 
 impl LibraryView {
@@ -827,6 +917,7 @@ impl LibraryView {
             info: None,
             offer_count: (u64::MAX, 0),
             focus: None,
+            confirm: None,
         }
     }
 
@@ -836,6 +927,44 @@ impl LibraryView {
         self.q.search.clear();
         self.q.format = Format::Any;
         self.focus = Some(folder.to_path_buf());
+    }
+
+    /// Go to a shelf from elsewhere (a notice's button).
+    pub fn show(&mut self, shelf: Shelf) {
+        self.go(shelf);
+    }
+
+    /// A button that forgets something: the first click asks ("정말 …?") in its own
+    /// label, the second does it. No dialog. Returns true on the second click.
+    fn confirm_button(
+        &mut self,
+        ui: &mut egui::Ui,
+        id: &str,
+        label: &str,
+        ask: &str,
+        l: &Look,
+    ) -> bool {
+        let asking = self.confirm.as_deref() == Some(id);
+        let text = if asking {
+            egui::RichText::new(ask).color(Color32::WHITE)
+        } else {
+            egui::RichText::new(label)
+        };
+        let mut b = egui::Button::new(text);
+        if asking {
+            b = b.fill(l.accent);
+        }
+        let resp = ui.add(b);
+        if resp.clicked() {
+            if asking {
+                self.confirm = None;
+                return true;
+            }
+            self.confirm = Some(id.to_string());
+        } else if asking && ui.input(|i| i.pointer.any_click()) && !resp.hovered() {
+            self.confirm = None; // clicked elsewhere: never mind
+        }
+        false
     }
 
     /// Go to a shelf (from the sidebar): leaves any series and clears the selection.
@@ -1052,9 +1181,21 @@ impl LibraryView {
                 } else {
                     icons::FOLDER
                 };
+                let away = (f.depth == 0)
+                    .then(|| store.places.get(&f.path).copied())
+                    .flatten();
+                let label = match away {
+                    Some(presence::Place::Unplugged) => {
+                        format!("{} · {}", f.name, t("lib.unplugged"))
+                    }
+                    Some(presence::Place::FolderGone) => {
+                        format!("{} · {}", f.name, t("lib.folder_gone"))
+                    }
+                    _ => f.name.clone(),
+                };
                 let resp = nav_item(
                     ui,
-                    &f.name,
+                    &label,
                     Some(f.count),
                     on,
                     f.depth as f32 * 12.0,
@@ -1081,14 +1222,39 @@ impl LibraryView {
                 let is_root = f.depth == 0;
                 let path = f.path.clone();
                 let root_path = root.clone();
+                let count = f.count;
                 resp.context_menu(|ui| {
                     if is_root {
                         if ui.button(t("lib.rescan")).clicked() {
                             out.push(Action::Rescan);
                             ui.close();
                         }
-                        if ui.button(t("lib.remove_folder")).clicked() {
+                        if ui
+                            .button(t("lib.relocate"))
+                            .on_hover_text(t("lib.relocate_tip"))
+                            .clicked()
+                        {
+                            out.push(Action::Relocate(path.clone()));
+                            ui.close();
+                        }
+                        if ui
+                            .button(t("lib.remove_folder"))
+                            .on_hover_text(t("lib.remove_folder_tip"))
+                            .clicked()
+                        {
                             out.push(Action::RemoveRoot(path.clone()));
+                            ui.close();
+                        }
+                        let n = count.to_string();
+                        let id = format!("forget-root:{}", path.display());
+                        if self.confirm_button(
+                            ui,
+                            &id,
+                            &tf("lib.forget_root", &[&n]),
+                            &tf("lib.forget_confirm", &[&n]),
+                            l,
+                        ) {
+                            out.push(Action::ForgetRoot(path.clone()));
                             ui.close();
                         }
                     } else if root_path.is_some() && ui.button(t("lib.exclude_folder")).clicked() {
@@ -1544,6 +1710,35 @@ impl LibraryView {
             return; // the continue row has its own heading; the shelf heading follows it
         }
         heading(ui, title, sub, l);
+        if self.q.shelf == Shelf::Tidy {
+            let gone: Vec<PathBuf> = store
+                .entries
+                .iter()
+                .filter(|e| e.missing != 0)
+                .map(|e| e.path.clone())
+                .collect();
+            if !gone.is_empty() {
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(tf("lib.missing_n", &[&gone.len().to_string()]))
+                            .size(12.5)
+                            .color(l.dim),
+                    );
+                    let n = gone.len().to_string();
+                    if self.confirm_button(
+                        ui,
+                        "tidy-missing",
+                        &tf("lib.forget_all", &[&n]),
+                        &tf("lib.forget_confirm", &[&n]),
+                        l,
+                    ) {
+                        out.push(Action::Forget(gone));
+                    }
+                });
+                ui.add_space(6.0);
+            }
+        }
     }
 
     fn continue_row(
@@ -1675,6 +1870,7 @@ impl LibraryView {
                 }
                 paint_cover(ui, bg, cover, e, l);
                 let p = ui.painter();
+                paint_away(p, cover, store.place_of(&e.path), e.missing != 0, l);
                 if dimmed {
                     p.rect_filled(cover, CornerRadius::same(3), l.bg.gamma_multiply(0.7));
                 }
@@ -1766,6 +1962,7 @@ impl LibraryView {
                             "lib.note_gaps",
                             &[&g.iter().map(u32::to_string).collect::<Vec<_>>().join(", ")],
                         ),
+                        Note::Missing => t("lib.note_missing").to_string(),
                     };
                     p.text(
                         star_rect.left_top(),
@@ -1912,6 +2109,25 @@ impl LibraryView {
                     }
                     Self::meta_menu(ui, groups, out);
                     ui.separator();
+                    let gone: Vec<PathBuf> = targets
+                        .iter()
+                        .filter(|p| {
+                            store
+                                .entries
+                                .iter()
+                                .any(|b| &b.path == *p && b.missing != 0)
+                        })
+                        .cloned()
+                        .collect();
+                    if !gone.is_empty()
+                        && ui
+                            .button(tf("lib.forget_n", &[&gone.len().to_string()]))
+                            .on_hover_text(t("lib.forget_tip"))
+                            .clicked()
+                    {
+                        out.push(Action::Forget(gone));
+                        ui.close();
+                    }
                     if hidden_view {
                         if ui.button(t("lib.unhide")).clicked() {
                             out.push(Action::Hide(targets.clone(), false));
@@ -2458,6 +2674,7 @@ fn continue_card(
     let cover = Rect::from_min_size(rect.min + vec2(14.0, 14.0), vec2(86.0, 122.0));
     paint_cover(ui, bg, cover, e, l);
     let p = ui.painter();
+    paint_away(p, cover, store.place_of(&e.path), e.missing != 0, l);
     if up_next {
         paint_ribbon(
             p,
