@@ -214,6 +214,9 @@ impl Background {
                     changed = true;
                 }
             }
+            if changed {
+                library::regroup(&mut store.entries);
+            }
             // Forget scanned books that disappeared (books opened by hand stay listed
             // until they are gone from disk too).
             let before = store.entries.len();
@@ -313,7 +316,7 @@ fn status(store: &Store, e: &Entry) -> (Option<f32>, u64) {
 }
 
 fn series_key(e: &Entry) -> String {
-    format!("{:?}:{}", e.kind, e.series)
+    e.group.clone()
 }
 
 /// Deterministic cover colours for books without an image (novels, missing covers).
@@ -931,12 +934,10 @@ impl LibraryView {
 }
 
 fn series_title(e: &Entry) -> String {
-    // Use the original casing: strip the volume part from the display title.
-    let t = e.title.trim();
-    let lower = t.to_lowercase();
-    match lower.find(&e.series) {
-        Some(i) if !e.series.is_empty() => t[i..i + e.series.len()].to_string(),
-        _ => t.to_string(),
+    if e.series.is_empty() {
+        e.title.clone()
+    } else {
+        e.series.clone()
     }
 }
 

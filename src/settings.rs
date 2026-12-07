@@ -276,6 +276,11 @@ impl Store {
                 ..Default::default()
             });
         s.path = path;
+        // names are re-read on every start, so better naming rules apply to old libraries
+        for e in &mut s.entries {
+            e.refresh();
+        }
+        crate::library::regroup(&mut s.entries);
         s
     }
 
@@ -330,7 +335,11 @@ impl Store {
         };
         let mut fit = self.view.fit;
         let mut src = PrefSource::Default;
-        if let Some(s) = self.series.get(&crate::library::series_key(book)) {
+        let series = self
+            .series
+            .get(&self.series_key(book))
+            .or_else(|| self.series.get(&crate::library::legacy_series_key(book)));
+        if let Some(s) = series {
             opts.mode = s.mode;
             opts.rtl = s.rtl;
             opts.cover_alone = s.cover_alone;
@@ -352,7 +361,7 @@ impl Store {
     /// Remember a view change for every volume of the book's series.
     pub fn remember_series(&mut self, book: &Path, opts: &LayoutOpts, fit: Fit) {
         self.series.insert(
-            crate::library::series_key(book),
+            self.series_key(book),
             SeriesPrefs {
                 mode: opts.mode,
                 rtl: opts.rtl,
@@ -388,6 +397,16 @@ impl Store {
             self.entries
                 .push(crate::library::Entry::new(path, kind, now));
         }
+    }
+
+    /// The stack a book belongs to: the library's (which may have been regrouped by
+    /// folder), else what its path says.
+    pub fn series_key(&self, book: &Path) -> String {
+        self.entries
+            .iter()
+            .find(|e| e.path == book)
+            .map(|e| e.group.clone())
+            .unwrap_or_else(|| crate::library::series_key(book))
     }
 
     pub fn key(book: &Path) -> String {

@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use crate::naming;
 use crate::source::{self, ARCHIVE_EXTS, IMAGE_EXTS};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -20,30 +21,219 @@ pub struct Entry {
     pub path: PathBuf,
     pub kind: Kind,
     pub title: String,
-    /// Normalised series name; books sharing it are shown as one stack.
+    /// Series name as written; books sharing `group` are shown as one stack.
     pub series: String,
     pub volume: Option<u32>,
     /// Unix seconds when first seen.
     pub added: u64,
+    /// Which stack the book belongs to (see [`identify`]). Recomputed on load.
+    #[serde(default)]
+    pub group: String,
 }
 
 impl Entry {
     pub fn new(path: &Path, kind: Kind, added: u64) -> Self {
-        let title = display_title(path);
-        let (series, volume) = split_series(&title);
+        let id = identify(path);
         Self {
             path: path.to_path_buf(),
             kind,
-            title,
-            series,
-            volume,
+            title: id.title,
+            series: id.series,
+            volume: id.volume,
             added,
+            group: id.group,
+        }
+    }
+
+    /// Recompute the name-derived fields (after the naming rules improved).
+    pub fn refresh(&mut self) {
+        let id = identify(&self.path);
+        self.title = id.title;
+        self.series = id.series;
+        self.volume = id.volume;
+        self.group = id.group;
+    }
+}
+
+/// What a book's path says about it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Identity {
+    /// Shown under the cover: the file name, or "Series 003권" when the name is a bare number.
+    pub title: String,
+    pub series: String,
+    pub volume: Option<u32>,
+    /// Books with the same group form one series stack.
+    pub group: String,
+}
+
+/// Read series, volume and stack from a path alone (no disk access, so it is cheap to
+/// run over thousands of books).
+///
+/// The folder is the strongest hint: a book named only "003권" takes its folder's name,
+/// and a book whose name and folder name agree ("가이버/강식장갑 가이버 26권") takes the
+/// shorter, shared name. Folders that only repeat the series or describe the files
+/// ("1~6권+일러스트", "pdf") are looked through when deciding which shelf a stack sits on,
+/// so the same series split over sub-folders still forms one stack.
+pub fn identify(path: &Path) -> Identity {
+    let stem = display_title(path);
+    let (mut series, mut volume) = naming::split(&stem);
+    let mut title = stem.clone();
+    let parent = path.parent();
+    let folder = |p: Option<&Path>| {
+        p.and_then(|p| p.file_name())
+            .map(|n| naming::folder_series(&n.to_string_lossy()))
+            .unwrap_or_default()
+    };
+    let fs = folder(parent);
+    let related = |a: &str, b: &str| {
+        let (a, b) = (naming::compact(a), naming::compact(b));
+        a.chars().count() >= 2 && b.chars().count() >= 2 && (a.contains(&b) || b.contains(&a))
+    };
+    // "01. Title - Subtitle" / "27 Subtitle" inside a series folder: number first
+    if let Some((n, rest)) = naming::leading_number(&stem)
+        && (volume.is_none() || !fs.is_empty())
+    {
+        let rest_series = rest
+            .split(" - ")
+            .next()
+            .unwrap_or(&rest)
+            .split('-')
+            .next()
+            .unwrap_or(&rest)
+            .trim()
+            .to_string();
+        volume = Some(n);
+        series = if !fs.is_empty() {
+            fs.clone()
+        } else {
+            rest_series
+        };
+    }
+    if naming::compact(&series).is_empty() {
+        // "003권" inside "Title 1~201화": the folder is the title
+        let mut p = parent;
+        let mut name = fs.clone();
+        for _ in 0..2 {
+            if !name.is_empty() {
+                break;
+            }
+            p = p.and_then(Path::parent);
+            name = folder(p);
+        }
+        if !name.is_empty() {
+            title = format!("{name} {}", stem.trim());
+            series = name;
+        } else {
+            series = stem.clone();
+        }
+    } else if related(&series, &fs) {
+        let shorter =
+            if naming::compact(&fs).chars().count() < naming::compact(&series).chars().count() {
+                fs.clone()
+            } else {
+                series.clone()
+            };
+        series = shorter;
+    }
+    if volume.is_none() {
+        volume = naming::number_after_series(&stem, &series);
+    }
+    if !series.is_empty() && !stem.chars().any(char::is_alphabetic) && title == stem {
+        title = format!("{series} {}", stem.trim());
+    }
+    // The shelf the stack sits on: the first folder up that is not about this series.
+    let mut anchor = parent;
+    for _ in 0..3 {
+        let Some(a) = anchor else { break };
+        let name = folder(Some(a));
+        let raw = a
+            .file_name()
+            .map(|n| n.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        // "1~6권+일러스트", "pdf": a folder that describes the files, not a shelf
+        let describes_files = name.is_empty()
+            && (raw.chars().any(|c| c.is_ascii_digit())
+                || ["pdf", "zip", "txt", "images", "img", "scan"].contains(&raw.as_str()));
+        let about_series = describes_files || related(&name, &series);
+        if !about_series || a.parent().is_none() {
+            break;
+        }
+        anchor = a.parent();
+    }
+    let anchor = anchor
+        .map(|a| a.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let key = naming::compact(&series);
+    let group = if key.is_empty() {
+        format!("one:{}", path.display())
+    } else {
+        format!("{anchor}|{key}")
+    };
+    Identity {
+        title,
+        series,
+        volume,
+        group,
+    }
+}
+
+/// Second pass over a whole library: in a folder named after a series, books whose own
+/// names did not say so ("외전 …", "나친적 5권", "미사카ss") join that series' stack.
+/// Folders named after nothing in them (collections, "기타") are left alone.
+pub fn regroup(entries: &mut [Entry]) {
+    let mut by_dir: HashMap<PathBuf, Vec<usize>> = HashMap::new();
+    for (i, e) in entries.iter().enumerate() {
+        if let Some(p) = e.path.parent() {
+            by_dir.entry(p.to_path_buf()).or_default().push(i);
+        }
+    }
+    for (dir, idx) in by_dir {
+        if idx.len() < 2 {
+            continue;
+        }
+        let fs = dir
+            .file_name()
+            .map(|n| naming::folder_series(&n.to_string_lossy()))
+            .unwrap_or_default();
+        let fk = naming::compact(&fs);
+        if fk.chars().count() < 2 {
+            continue;
+        }
+        // the stack in this folder that the folder is named after (the biggest one)
+        let mut counts: HashMap<&str, usize> = HashMap::new();
+        for &i in &idx {
+            let sk = naming::compact(&entries[i].series);
+            if sk.chars().count() >= 2 && (sk.contains(&fk) || fk.contains(&sk)) {
+                *counts.entry(entries[i].group.as_str()).or_default() += 1;
+            }
+        }
+        let Some((target, _)) = counts.into_iter().max_by_key(|(_, n)| *n) else {
+            continue;
+        };
+        let target = target.to_string();
+        let Some(series) = idx
+            .iter()
+            .find(|&&i| entries[i].group == target)
+            .map(|&i| entries[i].series.clone())
+        else {
+            continue;
+        };
+        for &i in &idx {
+            if entries[i].group != target {
+                entries[i].group = target.clone();
+                entries[i].series = series.clone();
+            }
         }
     }
 }
 
-/// Key that groups the volumes of one series (same folder, same normalised name).
+/// Key that groups the volumes of one series; series view settings are stored under it.
 pub fn series_key(path: &Path) -> String {
+    identify(path).group
+}
+
+/// The key 0.2 stored series settings under, read so those settings are not lost.
+pub fn legacy_series_key(path: &Path) -> String {
     let (series, _) = split_series(&display_title(path));
     let parent = path
         .parent()
@@ -57,7 +247,7 @@ pub fn neighbour_volume(entries: &[Entry], path: &Path, delta: isize) -> Option<
     let key = series_key(path);
     let mut vols: Vec<&Entry> = entries
         .iter()
-        .filter(|e| e.kind == Kind::Comic && series_key(&e.path) == key)
+        .filter(|e| e.kind == Kind::Comic && e.group == key)
         .collect();
     vols.sort_by(|a, b| {
         a.volume
@@ -83,15 +273,26 @@ pub fn neighbour_on_disk(path: &Path, delta: isize) -> Option<PathBuf> {
     neighbour_volume(&entries, path, delta)
 }
 
+/// The book's name without its file extension. Looks only at the name (no disk access):
+/// a folder named "Vol. 3" keeps its dot because "3" is not a book extension.
 pub fn display_title(path: &Path) -> String {
-    let name = if path.is_dir() {
-        path.file_name()
-    } else {
-        path.file_stem()
+    let Some(name) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else {
+        return path.display().to_string();
     };
-    name.map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| path.display().to_string())
+    match name.rsplit_once('.') {
+        Some((stem, ext))
+            if !stem.is_empty() && BOOK_EXTS.iter().any(|b| b.eq_ignore_ascii_case(ext)) =>
+        {
+            stem.to_string()
+        }
+        _ => name,
+    }
 }
+
+/// Extensions that are stripped from titles.
+const BOOK_EXTS: &[&str] = &[
+    "zip", "cbz", "txt", "pdf", "rar", "cbr", "7z", "cb7", "epub",
+];
 
 /// What kind of book a path is, if any.
 pub fn classify(path: &Path) -> Option<Kind> {
@@ -254,11 +455,7 @@ pub fn group<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> Vec<Vec<&'a En
     let mut order: Vec<String> = Vec::new();
     let mut map: HashMap<String, Vec<&Entry>> = HashMap::new();
     for e in entries {
-        let key = if e.volume.is_some() {
-            format!("{:?}:{}", e.kind, e.series)
-        } else {
-            format!("single:{}", e.path.display())
-        };
+        let key = e.group.clone();
         if !map.contains_key(&key) {
             order.push(key.clone());
         }
@@ -268,7 +465,11 @@ pub fn group<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> Vec<Vec<&'a En
         .into_iter()
         .map(|k| {
             let mut v = map.remove(&k).unwrap();
-            v.sort_by_key(|e| e.volume.unwrap_or(0));
+            v.sort_by(|a, b| {
+                a.volume
+                    .cmp(&b.volume)
+                    .then_with(|| natord::compare_ignore_case(&a.title, &b.title))
+            });
             v
         })
         .collect()
@@ -347,6 +548,46 @@ mod tests {
         // a number that is part of the title, not a volume
         assert_eq!(s("2001 space"), ("2001 space".into(), None));
         assert_eq!(s("7"), ("7".into(), None));
+    }
+
+    #[test]
+    fn folder_names_the_series() {
+        let id = |p: &str| identify(Path::new(p));
+        let a = id("/c/_Done/똥겜헌터, 갓겜에 도전하려하다 1~201화/003권");
+        let b = id("/c/_Done/똥겜헌터, 갓겜에 도전하려하다 1~201화/002");
+        assert_eq!(a.title, "똥겜헌터, 갓겜에 도전하려하다 003권");
+        assert_eq!(a.volume, Some(3));
+        assert_eq!(a.group, b.group);
+        // another series' bare "003" stays apart
+        assert_ne!(a.group, id("/c/_Done/무직전생 1~121화/003").group);
+    }
+
+    #[test]
+    fn subfolder_editions_and_illustrations_join_the_series() {
+        let id = |p: &str| identify(Path::new(p));
+        let top = id("/n/나는 친구가 적다/나는 친구가 적다 8권.txt");
+        let sub = id("/n/나는 친구가 적다/나는 친구가 적다 1~6권+일러스트/나는 친구가 적다 01.txt");
+        let ill = id(
+            "/n/나는 친구가 적다/나는 친구가 적다 1~6권+일러스트/나는 친구가 적다 1권 일러스트.zip",
+        );
+        assert_eq!(top.group, sub.group);
+        assert_eq!(top.group, ill.group);
+        assert_eq!(ill.volume, Some(1));
+    }
+
+    #[test]
+    fn regroup_pulls_side_stories_into_the_folder_series() {
+        let e = |p: &str| Entry::new(Path::new(p), Kind::Novel, 0);
+        let mut list = vec![
+            e("/n/오늘부터 마왕/1권 오늘부터 (마)가 붙는 자유업!.txt"),
+            e("/n/오늘부터 마왕/2권 이번엔 (마)자가 붙는 최종병기!.txt"),
+            e("/n/오늘부터 마왕/외전 진마국에서 다시 만나요.txt"),
+            e("/n/기타/샷건.txt"),
+            e("/n/기타/투왕.txt"),
+        ];
+        regroup(&mut list);
+        assert_eq!(list[0].group, list[2].group);
+        assert_ne!(list[3].group, list[4].group);
     }
 
     #[test]

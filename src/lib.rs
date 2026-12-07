@@ -7,6 +7,7 @@ pub mod decode;
 pub mod i18n;
 pub mod layout;
 pub mod library;
+pub mod naming;
 pub mod settings;
 pub mod source;
 pub mod text;
