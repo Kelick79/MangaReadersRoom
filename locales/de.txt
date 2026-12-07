@@ -203,6 +203,7 @@ theme.system_short = System
 txt.toc_short = Inhalt
 view.single = Einzeln
 view.double = Doppelseite
+view.scroll = Scrollen
 view.ltr = Links→rechts
 view.rtl = Rechts→links
 view.rtl_long = Rechts→links (Manga)

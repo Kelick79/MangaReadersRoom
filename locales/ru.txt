@@ -203,6 +203,7 @@ theme.system_short = Системная
 txt.toc_short = Оглавление
 view.single = Одна
 view.double = Две страницы
+view.scroll = Прокрутка
 view.ltr = Слева→направо
 view.rtl = Справа→налево
 view.rtl_long = Справа→налево (манга)

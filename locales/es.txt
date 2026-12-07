@@ -203,6 +203,7 @@ theme.system_short = Sistema
 txt.toc_short = Índice
 view.single = Una
 view.double = Dos páginas
+view.scroll = Desplazamiento
 view.ltr = Izq.→der.
 view.rtl = Der.→izq.
 view.rtl_long = Der.→izq. (manga)

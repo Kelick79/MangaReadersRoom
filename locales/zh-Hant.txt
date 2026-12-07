@@ -203,6 +203,7 @@ theme.system_short = 系統
 txt.toc_short = 目錄
 view.single = 單頁
 view.double = 雙頁
+view.scroll = 縱向捲動
 view.ltr = 左→右
 view.rtl = 右→左
 view.rtl_long = 右→左（日漫）

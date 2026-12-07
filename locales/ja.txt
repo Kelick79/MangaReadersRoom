@@ -203,6 +203,7 @@ theme.system_short = システム
 txt.toc_short = 目次
 view.single = 単ページ
 view.double = 見開き
+view.scroll = 縦スクロール
 view.ltr = 左→右
 view.rtl = 右→左
 view.rtl_long = 右→左（マンガ）
