@@ -3,7 +3,7 @@
 //! Speed rules: covers are made once in the background and cached as small JPEGs in the
 //! data folder; folder scans run in the background; nothing here blocks the UI thread.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex};
@@ -15,7 +15,8 @@ use eframe::egui::{
 
 use manga_readers_room::i18n::{self, t, tf};
 use manga_readers_room::library::{self, Entry, Kind};
-use manga_readers_room::settings::{self, Store, UiTheme};
+use manga_readers_room::settings::{self, LibraryUi, Store, UiTheme};
+use manga_readers_room::shelf::{self, Format, Index, Item, Note, Page, Query, Shelf, Sort};
 
 // ---------------------------------------------------------------------------------------
 // Look
@@ -120,8 +121,20 @@ pub fn visuals(dark: bool) -> egui::Visuals {
 
 enum Thumb {
     Loading,
-    Ready(TextureHandle),
+    Ready(TextureHandle, u64),
     Missing,
+}
+
+/// Covers kept on the GPU at once (about 0.36 MB each); the least recently shown go first.
+const MAX_THUMBS: usize = 600;
+
+/// What a background scan found: every book under the library folders, and which of the
+/// books already known are gone from disk.
+struct ScanResult {
+    found: Vec<(PathBuf, Kind)>,
+    missing: Vec<PathBuf>,
+    /// Archives opened for the first time, and the volume folders found in them.
+    probed: HashMap<String, Vec<String>>,
 }
 
 struct ThumbQueue {
@@ -133,9 +146,10 @@ pub struct Background {
     thumbs: HashMap<PathBuf, Thumb>,
     q: Arc<ThumbQueue>,
     thumb_rx: Receiver<(PathBuf, Option<ColorImage>)>,
-    scan_tx: Sender<Vec<(PathBuf, Kind)>>,
-    scan_rx: Receiver<Vec<(PathBuf, Kind)>>,
+    scan_tx: Sender<ScanResult>,
+    scan_rx: Receiver<ScanResult>,
     pub scanning: bool,
+    frame: u64,
 }
 
 impl Background {
@@ -155,7 +169,8 @@ impl Background {
                         let path = {
                             let mut g = q.queue.lock().unwrap();
                             loop {
-                                if let Some(p) = g.pop_front() {
+                                // newest request first: those covers are on screen now
+                                if let Some(p) = g.pop_back() {
                                     break p;
                                 }
                                 g = q.cv.wait(g).unwrap();
@@ -176,54 +191,101 @@ impl Background {
             scan_tx: stx,
             scan_rx: srx,
             scanning: false,
+            frame: 0,
         }
     }
 
-    pub fn rescan(&mut self, ctx: &egui::Context, roots: Vec<PathBuf>) {
-        if roots.is_empty() || self.scanning {
+    /// Scan the library folders on a background thread. Checking which known books are
+    /// gone from disk happens there too, so a slow or sleeping drive never stalls the UI.
+    pub fn rescan(&mut self, ctx: &egui::Context, store: &Store) {
+        if store.roots.is_empty() || self.scanning {
             return;
         }
         self.scanning = true;
+        let roots = store.roots.clone();
+        let excluded = store.excluded.clone();
+        let known: Vec<PathBuf> = store.entries.iter().map(|e| e.path.clone()).collect();
+        let archives = store.archives.clone();
         let (tx, ctx) = (self.scan_tx.clone(), ctx.clone());
         std::thread::spawn(move || {
-            let found = roots.iter().flat_map(|r| library::scan(r, 6)).collect();
-            let _ = tx.send(found);
+            let mut found: Vec<(PathBuf, Kind)> = roots
+                .iter()
+                .flat_map(|r| library::scan(r, 6))
+                .filter(|(p, _)| !excluded.iter().any(|x| p.starts_with(x)))
+                .collect();
+            let probed = library::expand_archives(&mut found, &archives);
+            let split = |p: &Path| {
+                let k = p.to_string_lossy();
+                probed
+                    .get(k.as_ref())
+                    .or_else(|| archives.get(k.as_ref()))
+                    .is_some_and(|v| !v.is_empty())
+            };
+            let seen: HashSet<&Path> = found.iter().map(|(p, _)| p.as_path()).collect();
+            let missing = known
+                .into_iter()
+                .filter(|p| {
+                    excluded.iter().any(|x| p.starts_with(x))
+                        || (!seen.contains(p.as_path()) && (split(p) || !library::book_exists(p)))
+                })
+                .collect();
+            let _ = tx.send(ScanResult {
+                found,
+                missing,
+                probed,
+            });
             ctx.request_repaint();
         });
     }
 
     /// Apply finished background work. Returns true if the library changed.
     pub fn pump(&mut self, ctx: &egui::Context, store: &mut Store) -> bool {
+        self.frame += 1;
         while let Ok((path, img)) = self.thumb_rx.try_recv() {
             let state = match img {
-                Some(img) => Thumb::Ready(ctx.load_texture(
-                    format!("thumb:{}", path.display()),
-                    img,
-                    egui::TextureOptions::LINEAR,
-                )),
+                Some(img) => Thumb::Ready(
+                    ctx.load_texture(
+                        format!("thumb:{}", path.display()),
+                        img,
+                        egui::TextureOptions::LINEAR,
+                    ),
+                    self.frame,
+                ),
                 None => Thumb::Missing,
             };
             self.thumbs.insert(path, state);
         }
+        self.evict();
         let mut changed = false;
-        while let Ok(found) = self.scan_rx.try_recv() {
+        while let Ok(r) = self.scan_rx.try_recv() {
             self.scanning = false;
-            for (p, k) in found {
-                if !store.entries.iter().any(|e| e.path == p) {
-                    store.entries.push(Entry::new(&p, k, settings::now_secs()));
-                    changed = true;
-                }
-            }
-            if changed {
-                library::regroup(&mut store.entries);
-            }
-            // Forget scanned books that disappeared (books opened by hand stay listed
-            // until they are gone from disk too).
-            let before = store.entries.len();
-            store.entries.retain(|e| e.path.exists());
-            changed |= store.entries.len() != before;
+            changed |= merge_scan(store, r);
         }
         changed
+    }
+
+    /// Drop the covers shown longest ago once too many are loaded.
+    fn evict(&mut self) {
+        let ready = self
+            .thumbs
+            .values()
+            .filter(|t| matches!(t, Thumb::Ready(..)))
+            .count();
+        if ready <= MAX_THUMBS {
+            return;
+        }
+        let mut ages: Vec<(u64, PathBuf)> = self
+            .thumbs
+            .iter()
+            .filter_map(|(p, t)| match t {
+                Thumb::Ready(_, used) => Some((*used, p.clone())),
+                _ => None,
+            })
+            .collect();
+        ages.sort_unstable_by_key(|(u, _)| *u);
+        for (_, p) in ages.into_iter().take(ready - MAX_THUMBS * 3 / 4) {
+            self.thumbs.remove(&p);
+        }
     }
 
     fn thumb(&mut self, path: &Path) -> Option<&TextureHandle> {
@@ -232,11 +294,40 @@ impl Background {
             self.q.queue.lock().unwrap().push_back(path.to_path_buf());
             self.q.cv.notify_one();
         }
-        match self.thumbs.get(path) {
-            Some(Thumb::Ready(t)) => Some(t),
+        let frame = self.frame;
+        match self.thumbs.get_mut(path) {
+            Some(Thumb::Ready(t, used)) => {
+                *used = frame;
+                Some(t)
+            }
             _ => None,
         }
     }
+}
+
+/// Add newly found books (in one pass: thousands of books, no quadratic search) and drop
+/// the ones gone from disk. Hidden books stay known, so they do not come back.
+fn merge_scan(store: &mut Store, r: ScanResult) -> bool {
+    let mut changed = !r.probed.is_empty();
+    store.archives.extend(r.probed);
+    let known: HashSet<PathBuf> = store.entries.iter().map(|e| e.path.clone()).collect();
+    let now = settings::now_secs();
+    for (p, k) in r.found {
+        if !known.contains(&p) {
+            store.entries.push(Entry::new(&p, k, now));
+            changed = true;
+        }
+    }
+    if !r.missing.is_empty() {
+        let gone: HashSet<PathBuf> = r.missing.into_iter().collect();
+        store.entries.retain(|e| !gone.contains(&e.path));
+        store.queue.retain(|p| !gone.contains(p));
+        changed = true;
+    }
+    if changed {
+        store.regroup();
+    }
+    changed
 }
 
 fn load_thumb(dir: &Path, book: &Path) -> Option<ColorImage> {
@@ -255,68 +346,6 @@ fn load_thumb(dir: &Path, book: &Path) -> Option<ColorImage> {
         [img.width() as usize, img.height() as usize],
         img.as_raw(),
     ))
-}
-
-// ---------------------------------------------------------------------------------------
-// View state
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum Filter {
-    All,
-    Reading,
-    Finished,
-    Comics,
-    Novels,
-    Root(PathBuf),
-}
-
-#[derive(Clone, Copy, PartialEq)]
-pub enum Sort {
-    Recent,
-    Title,
-    Added,
-}
-
-pub enum Action {
-    Open(PathBuf),
-    AddRoot,
-    RemoveRoot(PathBuf),
-    Rescan,
-    OpenFile,
-    Theme(UiTheme),
-    Language(Option<String>),
-    Settings,
-}
-
-pub struct LibraryView {
-    pub filter: Filter,
-    pub sort: Sort,
-    pub search: String,
-    /// Series being browsed (drilled into), by its key.
-    pub series: Option<String>,
-}
-
-impl LibraryView {
-    pub fn new() -> Self {
-        Self {
-            filter: Filter::All,
-            sort: Sort::Recent,
-            search: String::new(),
-            series: None,
-        }
-    }
-}
-
-fn status(store: &Store, e: &Entry) -> (Option<f32>, u64) {
-    let st = store.books.get(&Store::key(&e.path));
-    (
-        store.progress(&e.path),
-        st.map(|b| b.last_opened).unwrap_or(0),
-    )
-}
-
-fn series_key(e: &Entry) -> String {
-    e.group.clone()
 }
 
 /// Deterministic cover colours for books without an image (novels, missing covers).
@@ -453,341 +482,1701 @@ fn badge(p: &egui::Painter, anchor: Pos2, text: String, fill: Color32, right: bo
     p.galley(r.min + vec2(7.0, 3.0), galley, Color32::WHITE);
 }
 
+// ---------------------------------------------------------------------------------------
+// View state
+
+pub enum Action {
+    Open(PathBuf),
+    /// Open a bookmark: comic page or text offset.
+    OpenAt(PathBuf, usize, usize),
+    AddRoot,
+    RemoveRoot(PathBuf),
+    ExcludeFolder(PathBuf),
+    Rescan,
+    OpenFile,
+    Theme(UiTheme),
+    Language(Option<String>),
+    Settings,
+    Hide(Vec<PathBuf>, bool),
+    Trash(Vec<PathBuf>),
+    Queue(Vec<PathBuf>, bool),
+    QueueOrder(Vec<PathBuf>),
+    Rate(Vec<PathBuf>, u8),
+    RateSeries(String, u8),
+    MarkRead(Vec<PathBuf>, bool),
+    OffContinue(PathBuf),
+    /// Put books into a stack (group, series name); an empty group takes them out.
+    SetSeries(Vec<PathBuf>, String, String),
+    VolumeOrder(String, Vec<PathBuf>),
+    Reveal(PathBuf),
+    RemoveBookmark(usize),
+    SaveUi(LibraryUi),
+}
+
+/// A cover being dragged to a new place (보기 예약, volumes of a series).
+struct Drag {
+    /// Paths being moved (the dragged book, or the whole selection it belongs to).
+    moving: Vec<PathBuf>,
+    /// Insertion index among the page's items.
+    to: Option<usize>,
+}
+
+struct MergeDialog {
+    books: Vec<PathBuf>,
+    search: String,
+}
+
+pub struct LibraryView {
+    pub q: Query,
+    index: Index,
+    page: Page,
+    page_key: Option<(u64, Query)>,
+    /// Selected books, by path. A stack is selected when all its volumes are.
+    selected: HashSet<PathBuf>,
+    /// Item index of the last plain or Ctrl click, for Shift+click ranges.
+    anchor: Option<usize>,
+    drag: Option<Drag>,
+    merge: Option<MergeDialog>,
+    confirm_trash: Option<Vec<PathBuf>>,
+    ui_state: LibraryUi,
+    ui_loaded: bool,
+}
+
 impl LibraryView {
+    pub fn new() -> Self {
+        Self {
+            q: Query::default(),
+            index: Index::default(),
+            page: Page::default(),
+            page_key: None,
+            selected: HashSet::new(),
+            anchor: None,
+            drag: None,
+            merge: None,
+            confirm_trash: None,
+            ui_state: LibraryUi::default(),
+            ui_loaded: false,
+        }
+    }
+
+    /// Go to a shelf (from the sidebar): leaves any series and clears the selection.
+    fn go(&mut self, shelf: Shelf) {
+        self.q.shelf = shelf;
+        self.q.series = None;
+        self.selected.clear();
+        self.anchor = None;
+    }
+
+    /// Recompute the shelf only when the library or the query changed.
+    fn refresh(&mut self, store: &Store) {
+        if self.index.stale(store) {
+            self.index = Index::build(store);
+            self.page_key = None;
+            // books that left the library leave the selection
+            if !self.selected.is_empty() {
+                let known: HashSet<&Path> =
+                    store.entries.iter().map(|e| e.path.as_path()).collect();
+                self.selected.retain(|p| known.contains(p.as_path()));
+            }
+        }
+        let key = (store.rev, self.q.clone());
+        if self.page_key.as_ref() != Some(&key) {
+            self.page = shelf::page(store, &self.index, &self.q);
+            self.page_key = Some(key);
+        }
+    }
+
+    fn item_selected(&self, store: &Store, it: &Item) -> bool {
+        !self.selected.is_empty()
+            && it
+                .books
+                .iter()
+                .all(|&i| self.selected.contains(&store.entries[i].path))
+    }
+
+    /// What a menu or key acts on: the selection if `it` is part of it, else `it`.
+    fn targets(&self, store: &Store, it: &Item) -> Vec<PathBuf> {
+        if self.item_selected(store, it) {
+            let mut v: Vec<PathBuf> = self.selected.iter().cloned().collect();
+            v.sort();
+            v
+        } else {
+            shelf::paths(store, &[it])
+        }
+    }
+
     pub fn ui(
         &mut self,
         ui: &mut egui::Ui,
         store: &Store,
         bg: &mut Background,
         dark: bool,
-    ) -> Option<Action> {
+    ) -> Vec<Action> {
+        if !self.ui_loaded {
+            self.ui_state = store.library_ui.clone();
+            self.ui_loaded = true;
+        }
+        self.refresh(store);
         let l = look(dark);
-        let mut action = None;
-        // ---------------- sidebar
-        egui::Panel::left("lib-side")
-            .resizable(false)
-            .exact_size(220.0)
-            .frame(
-                egui::Frame::NONE
-                    .fill(l.panel)
-                    .inner_margin(egui::Margin::symmetric(14, 18)),
-            )
-            .show(ui, |ui| {
-                // No logo row: the window title already shows the icon and the name.
-                let count = |f: &Filter| {
-                    store
-                        .entries
-                        .iter()
-                        .filter(|e| matches(store, e, f))
-                        .count()
-                };
-                let mut nav = |ui: &mut egui::Ui, f: Filter, label: &str| {
-                    let on = self.filter == f;
-                    let n = count(&f);
-                    let resp = nav_item(ui, label, n, on, &l);
-                    if resp.clicked() {
-                        self.filter = f;
-                        self.series = None;
-                    }
-                };
-                nav(ui, Filter::All, t("lib.all"));
-                nav(ui, Filter::Reading, t("lib.reading"));
-                nav(ui, Filter::Finished, t("lib.finished"));
-                section(ui, t("lib.kinds"), &l);
-                nav(ui, Filter::Comics, t("lib.comics"));
-                nav(ui, Filter::Novels, t("lib.novels"));
-                section(ui, t("lib.folders"), &l);
-                for r in &store.roots {
-                    let name = r
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| r.display().to_string());
-                    let f = Filter::Root(r.clone());
-                    let on = self.filter == f;
-                    let resp = nav_item(ui, &name, count(&f), on, &l)
-                        .on_hover_text(r.display().to_string());
-                    if resp.clicked() {
-                        self.filter = f;
-                        self.series = None;
-                    }
-                    resp.context_menu(|ui| {
-                        if ui.button(t("lib.remove_folder")).clicked() {
-                            action = Some(Action::RemoveRoot(r.clone()));
-                            ui.close();
-                        }
-                    });
-                }
-                if ui
-                    .add(
-                        egui::Button::new(egui::RichText::new(t("lib.add_folder")).color(l.dim))
-                            .frame(false),
-                    )
-                    .clicked()
-                {
-                    action = Some(Action::AddRoot);
-                }
-                if bg.scanning {
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label(
-                            egui::RichText::new(t("lib.scanning"))
-                                .color(l.dim)
-                                .size(12.0),
-                        );
-                    });
-                }
-                ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                    ui.label(
-                        egui::RichText::new(concat!(
-                            "v",
-                            env!("CARGO_PKG_VERSION"),
-                            " · ",
-                            env!("CARGO_PKG_AUTHORS")
-                        ))
-                        .color(l.dim)
-                        .size(11.0),
-                    );
-                });
-            });
-
-        // ---------------- main
-        egui::CentralPanel::default()
-            .frame(
-                egui::Frame::NONE
-                    .fill(l.bg)
-                    .inner_margin(egui::Margin::symmetric(30, 22)),
-            )
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let w = (ui.available_width() - 420.0).max(160.0);
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.search)
-                            .hint_text(format!("🔍 {}", t("lib.search")))
-                            .desired_width(w)
-                            .margin(vec2(10.0, 7.0)),
-                    );
-                    egui::ComboBox::from_id_salt("lib-sort")
-                        .selected_text(match self.sort {
-                            Sort::Recent => t("lib.sort_recent"),
-                            Sort::Title => t("lib.sort_title"),
-                            Sort::Added => t("lib.sort_added"),
-                        })
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut self.sort, Sort::Recent, t("lib.sort_recent"));
-                            ui.selectable_value(&mut self.sort, Sort::Title, t("lib.sort_title"));
-                            ui.selectable_value(&mut self.sort, Sort::Added, t("lib.sort_added"));
-                        });
-                    if ui.button("⟳").on_hover_text(t("lib.rescan")).clicked() {
-                        action = Some(Action::Rescan);
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        // Right to left: settings, language, theme, then "open file".
-                        if ui
-                            .button("⚙")
-                            .on_hover_text(format!("{} (Ctrl+,)", t("set.title")))
-                            .clicked()
-                        {
-                            action = Some(Action::Settings);
-                        }
-                        ui.menu_button(format!("🌐 {}", i18n::current().native), |ui| {
-                            let sys = i18n::LANGS[i18n::system_lang()].native;
-                            if ui
-                                .selectable_label(
-                                    store.language.is_none(),
-                                    tf("lang.system", &[sys]),
-                                )
-                                .clicked()
-                            {
-                                action = Some(Action::Language(None));
-                            }
-                            ui.separator();
-                            for lg in i18n::LANGS {
-                                let on = store.language.as_deref() == Some(lg.code);
-                                if ui.selectable_label(on, lg.native).clicked() {
-                                    action = Some(Action::Language(Some(lg.code.to_string())));
-                                }
-                            }
-                        })
-                        .response
-                        .on_hover_text(t("menu.language"));
-                        let icon = match store.ui_theme {
-                            UiTheme::System => "◐",
-                            UiTheme::Night => "☾",
-                            UiTheme::Day => "☀",
-                        };
-                        ui.menu_button(icon, |ui| {
-                            for (th, name) in [
-                                (UiTheme::System, t("theme.system")),
-                                (UiTheme::Night, t("theme.night")),
-                                (UiTheme::Day, t("theme.day")),
-                            ] {
-                                if ui.selectable_label(store.ui_theme == th, name).clicked() {
-                                    action = Some(Action::Theme(th));
-                                }
-                            }
-                        })
-                        .response
-                        .on_hover_text(t("menu.theme"));
-                        if ui
-                            .button(t("btn.open_file"))
-                            .on_hover_text("Ctrl+O")
-                            .clicked()
-                        {
-                            action = Some(Action::OpenFile);
-                        }
-                    });
-                });
-                ui.add_space(16.0);
-
-                let q = self.search.to_lowercase();
-                let mut list: Vec<&Entry> = store
-                    .entries
-                    .iter()
-                    .filter(|e| matches(store, e, &self.filter))
-                    .filter(|e| {
-                        q.is_empty()
-                            || e.title.to_lowercase().contains(&q)
-                            || e.path.to_string_lossy().to_lowercase().contains(&q)
-                    })
-                    .collect();
-                match self.sort {
-                    Sort::Recent => list.sort_by_key(|e| {
-                        (
-                            std::cmp::Reverse(status(store, e).1),
-                            std::cmp::Reverse(e.added),
-                        )
-                    }),
-                    Sort::Title => {
-                        list.sort_by(|a, b| natord::compare_ignore_case(&a.title, &b.title))
-                    }
-                    Sort::Added => list.sort_by_key(|e| std::cmp::Reverse(e.added)),
-                }
-
-                if store.entries.is_empty() {
-                    empty_state(ui, &l, &mut action);
-                    return;
-                }
-
-                egui::ScrollArea::vertical()
-                    .auto_shrink(false)
-                    .show(ui, |ui| {
-                        if let Some(key) = self.series.clone() {
-                            let mut vols: Vec<&Entry> = list
-                                .iter()
-                                .copied()
-                                .filter(|e| series_key(e) == key)
-                                .collect();
-                            // Volumes read in order, whatever the shelf sort is.
-                            vols.sort_by(|a, b| {
-                                a.volume
-                                    .cmp(&b.volume)
-                                    .then_with(|| natord::compare_ignore_case(&a.title, &b.title))
-                            });
-                            ui.horizontal(|ui| {
-                                if ui.button(format!("‹ {}", t("lib.back"))).clicked() {
-                                    self.series = None;
-                                }
-                                if let Some(first) = vols.first() {
-                                    ui.heading(series_title(first));
-                                    ui.label(
-                                        egui::RichText::new(tf(
-                                            "lib.volumes",
-                                            &[&vols.len().to_string()],
-                                        ))
-                                        .color(l.dim),
-                                    );
-                                }
-                            });
-                            ui.add_space(14.0);
-                            let groups: Vec<Vec<&Entry>> =
-                                vols.into_iter().map(|e| vec![e]).collect();
-                            if let Some(a) = self.shelf(ui, store, bg, &l, &groups, false) {
-                                action = Some(a);
-                            }
-                            return;
-                        }
-
-                        // Continue reading
-                        if q.is_empty() && matches!(self.filter, Filter::All | Filter::Reading) {
-                            let mut reading: Vec<&Entry> = list
-                                .iter()
-                                .copied()
-                                .filter(|e| matches!(status(store, e).0, Some(p) if p < 0.995))
-                                .collect();
-                            reading.sort_by_key(|e| std::cmp::Reverse(status(store, e).1));
-                            if !reading.is_empty() {
-                                heading(ui, t("lib.continue"), t("lib.continue_sub"), &l);
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.spacing_mut().item_spacing = vec2(18.0, 18.0);
-                                    for e in reading.iter().take(4) {
-                                        if self.continue_card(ui, store, bg, &l, e) {
-                                            action = Some(Action::Open(e.path.clone()));
-                                        }
-                                    }
-                                });
-                                ui.add_space(26.0);
-                            }
-                        }
-
-                        heading(ui, t("lib.shelf"), t("lib.shelf_sub"), &l);
-                        let groups = library::group(list.iter().copied());
-                        if let Some(a) = self.shelf(ui, store, bg, &l, &groups, true) {
-                            action = Some(a);
-                        }
-                    });
-            });
-        action
+        let mut out = Vec::new();
+        let ui_before = self.ui_state.clone();
+        self.sidebar(ui, store, bg, &l, &mut out);
+        self.main(ui, store, bg, &l, &mut out);
+        self.dialogs(ui.ctx(), store, &l, &mut out);
+        if self.ui_state != ui_before {
+            out.push(Action::SaveUi(self.ui_state.clone()));
+        }
+        out
     }
 
-    fn continue_card(
-        &self,
+    // ------------------------------------------------------------------ sidebar
+
+    fn sidebar(
+        &mut self,
+        ui: &mut egui::Ui,
+        store: &Store,
+        bg: &Background,
+        l: &Look,
+        out: &mut Vec<Action>,
+    ) {
+        egui::Panel::left("lib-side")
+            .resizable(false)
+            .exact_size(232.0)
+            .frame(egui::Frame::NONE.fill(l.panel))
+            .show(ui, |ui| {
+                // footer first (bottom-up), so the shelves scroll above it
+                egui::Panel::bottom("lib-side-foot")
+                    .frame(
+                        egui::Frame::NONE
+                            .fill(l.panel)
+                            .inner_margin(egui::Margin::symmetric(16, 10)),
+                    )
+                    .show(ui, |ui| {
+                        if bg.scanning {
+                            ui.horizontal(|ui| {
+                                ui.spinner();
+                                ui.label(
+                                    egui::RichText::new(t("lib.scanning"))
+                                        .color(l.dim)
+                                        .size(12.0),
+                                );
+                            });
+                        }
+                        ui.label(
+                            egui::RichText::new(concat!(
+                                "v",
+                                env!("CARGO_PKG_VERSION"),
+                                " · ",
+                                env!("CARGO_PKG_AUTHORS")
+                            ))
+                            .color(l.dim)
+                            .size(11.0),
+                        );
+                    });
+                egui::ScrollArea::vertical()
+                    .id_salt("lib-side-scroll")
+                    .auto_shrink(false)
+                    .show(ui, |ui| {
+                        egui::Frame::NONE
+                            .inner_margin(egui::Margin {
+                                left: 12,
+                                right: 12,
+                                top: 16,
+                                bottom: 12,
+                            })
+                            .show(ui, |ui| self.sidebar_body(ui, store, l, out));
+                    });
+            });
+    }
+
+    fn sidebar_body(&mut self, ui: &mut egui::Ui, store: &Store, l: &Look, out: &mut Vec<Action>) {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        let nav = |this: &mut Self, ui: &mut egui::Ui, s: Shelf, label: &str| {
+            let on = this.q.shelf == s && this.q.series.is_none();
+            let n = this.index.count(&s);
+            if nav_item(ui, label, Some(n), on, 0.0, None, l).clicked() {
+                this.go(s);
+            }
+        };
+        nav(self, ui, Shelf::All, t("lib.all"));
+        nav(self, ui, Shelf::Reading, t("lib.reading"));
+        nav(self, ui, Shelf::Unread, t("lib.unread"));
+        nav(self, ui, Shelf::Finished, t("lib.finished"));
+        if self.index.count(&Shelf::Tidy) > 0 {
+            nav(self, ui, Shelf::Tidy, t("lib.tidy"));
+        }
+        nav(self, ui, Shelf::Hidden, t("lib.hidden"));
+
+        if self.fold(ui, "lists", t("lib.my_lists"), l) {
+            nav(self, ui, Shelf::Queue, t("lib.queue"));
+            nav(self, ui, Shelf::Bookmarks, t("lib.bookmarks"));
+            nav(self, ui, Shelf::Recent, t("lib.recent"));
+            nav(self, ui, Shelf::NewVolumes, t("lib.new_volumes"));
+        }
+
+        if self.fold(ui, "folders", t("lib.folders"), l) {
+            let folders = self.index.folders.clone();
+            // a node shows when every folder above it is open
+            let mut shown_up_to: usize = usize::MAX; // depth below which nodes are hidden
+            let mut root: Option<PathBuf> = None;
+            for f in &folders {
+                if f.depth == 0 {
+                    root = Some(f.path.clone());
+                    shown_up_to = usize::MAX;
+                } else if f.depth > shown_up_to {
+                    continue;
+                } else {
+                    shown_up_to = usize::MAX;
+                }
+                let open = if f.depth == 0 {
+                    !self.ui_state.closed_roots.contains(&f.path)
+                } else {
+                    self.ui_state.open_folders.contains(&f.path)
+                };
+                if f.has_children && !open {
+                    shown_up_to = f.depth;
+                }
+                let s = Shelf::Folder(f.path.clone());
+                let on = self.q.shelf == s && self.q.series.is_none();
+                let twisty = f.has_children.then_some(open);
+                let resp = nav_item(
+                    ui,
+                    &f.name,
+                    Some(f.count),
+                    on,
+                    f.depth as f32 * 12.0,
+                    twisty,
+                    l,
+                )
+                .on_hover_text(f.path.display().to_string());
+                // the triangle toggles; the name opens the folder's shelf
+                let toggle = twisty.is_some()
+                    && resp.clicked()
+                    && resp
+                        .interact_pointer_pos()
+                        .is_some_and(|p| p.x < resp.rect.left() + f.depth as f32 * 12.0 + 24.0);
+                if toggle {
+                    if f.depth == 0 {
+                        flip(&mut self.ui_state.closed_roots, &f.path);
+                    } else {
+                        flip(&mut self.ui_state.open_folders, &f.path);
+                    }
+                } else if resp.clicked() {
+                    self.go(s);
+                }
+                let is_root = f.depth == 0;
+                let path = f.path.clone();
+                let root_path = root.clone();
+                resp.context_menu(|ui| {
+                    if is_root {
+                        if ui.button(t("lib.rescan")).clicked() {
+                            out.push(Action::Rescan);
+                            ui.close();
+                        }
+                        if ui.button(t("lib.remove_folder")).clicked() {
+                            out.push(Action::RemoveRoot(path.clone()));
+                            ui.close();
+                        }
+                    } else if root_path.is_some() && ui.button(t("lib.exclude_folder")).clicked() {
+                        out.push(Action::ExcludeFolder(path.clone()));
+                        ui.close();
+                    }
+                    if ui.button(t("lib.reveal")).clicked() {
+                        out.push(Action::Reveal(path.clone()));
+                        ui.close();
+                    }
+                });
+            }
+            ui.add_space(4.0);
+            if ui
+                .add(
+                    egui::Button::new(
+                        egui::RichText::new(format!("+  {}", t("lib.add_folder"))).color(l.dim),
+                    )
+                    .frame(false),
+                )
+                .clicked()
+            {
+                out.push(Action::AddRoot);
+            }
+            if !store.excluded.is_empty() {
+                ui.label(
+                    egui::RichText::new(tf("lib.excluded_n", &[&store.excluded.len().to_string()]))
+                        .size(11.0)
+                        .color(l.dim),
+                )
+                .on_hover_text(
+                    store
+                        .excluded
+                        .iter()
+                        .map(|p| p.display().to_string())
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                );
+            }
+        }
+    }
+
+    /// A foldable sidebar section header. Returns whether it is open.
+    fn fold(&mut self, ui: &mut egui::Ui, id: &str, label: &str, l: &Look) -> bool {
+        ui.add_space(14.0);
+        let open = !self.ui_state.collapsed.iter().any(|c| c == id);
+        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::click());
+        let p = ui.painter();
+        p.text(
+            rect.left_center() + vec2(8.0, 0.0),
+            Align2::LEFT_CENTER,
+            label,
+            FontId::proportional(12.0),
+            l.dim,
+        );
+        p.text(
+            rect.right_center() - vec2(8.0, 0.0),
+            Align2::RIGHT_CENTER,
+            if open { "▾" } else { "▸" },
+            FontId::proportional(12.0),
+            if resp.hovered() { l.ink } else { l.dim },
+        );
+        if resp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if resp.clicked() {
+            if open {
+                self.ui_state.collapsed.push(id.to_string());
+            } else {
+                self.ui_state.collapsed.retain(|c| c != id);
+            }
+        }
+        ui.add_space(2.0);
+        open
+    }
+
+    // ------------------------------------------------------------------ main area
+
+    fn main(
+        &mut self,
         ui: &mut egui::Ui,
         store: &Store,
         bg: &mut Background,
         l: &Look,
-        e: &Entry,
-    ) -> bool {
-        let size = vec2(300.0, 150.0);
-        let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-        let hovered = resp.hovered();
-        let p = ui.painter();
-        p.rect_filled(
-            rect,
-            CornerRadius::same(14),
-            if hovered { l.panel2 } else { l.card },
+        out: &mut Vec<Action>,
+    ) {
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::NONE
+                    .fill(l.bg)
+                    .inner_margin(egui::Margin::symmetric(28, 20)),
+            )
+            .show(ui, |ui| {
+                self.top_bar(ui, store, l, out);
+                ui.add_space(14.0);
+                if store.entries.is_empty() {
+                    empty_state(ui, l, out);
+                    return;
+                }
+                self.keys(ui, store, out);
+                if !self.selected.is_empty() {
+                    self.selection_bar(ui, store, l, out);
+                    ui.add_space(10.0);
+                }
+                egui::ScrollArea::vertical()
+                    .id_salt((
+                        "lib-main",
+                        format!("{:?}", self.q.shelf),
+                        self.q.series.clone(),
+                    ))
+                    .auto_shrink(false)
+                    .show(ui, |ui| {
+                        if self.q.shelf == Shelf::Bookmarks && self.q.series.is_none() {
+                            self.bookmarks(ui, store, bg, l, out);
+                            return;
+                        }
+                        self.title_row(ui, store, l, out);
+                        if !self.page.reading.is_empty() || !self.page.up_next.is_empty() {
+                            self.continue_row(ui, store, bg, l, out);
+                        }
+                        if self.page.items.is_empty() {
+                            ui.add_space(30.0);
+                            ui.label(
+                                egui::RichText::new(t("lib.nothing_here"))
+                                    .color(l.dim)
+                                    .size(14.0),
+                            );
+                            return;
+                        }
+                        self.grid(ui, store, bg, l, out);
+                    });
+            });
+    }
+
+    fn top_bar(&mut self, ui: &mut egui::Ui, store: &Store, l: &Look, out: &mut Vec<Action>) {
+        ui.horizontal(|ui| {
+            let w = (ui.available_width() - 560.0).clamp(160.0, 360.0);
+            let r = ui.add(
+                egui::TextEdit::singleline(&mut self.q.search)
+                    .hint_text(format!("🔍 {}", t("lib.search")))
+                    .desired_width(w)
+                    .margin(vec2(10.0, 7.0)),
+            );
+            if r.changed() {
+                self.anchor = None;
+            }
+            ui.add_space(6.0);
+            let mut f = self.q.format;
+            if crate::ui_kit::segmented(
+                ui,
+                &mut f,
+                &[
+                    (Format::Any, t("lib.fmt_all")),
+                    (Format::Image, t("lib.fmt_image")),
+                    (Format::Text, t("lib.fmt_text")),
+                ],
+            ) {
+                self.q.format = f;
+            }
+            ui.add_space(6.0);
+            let sort_name = |s: Sort| match s {
+                Sort::Recent => t("lib.sort_recent"),
+                Sort::Title => t("lib.sort_title"),
+                Sort::Added => t("lib.sort_added"),
+                Sort::Rating => t("lib.sort_rating"),
+            };
+            let fixed_order = self.page.reorderable || self.q.shelf == Shelf::Queue;
+            ui.add_enabled_ui(!fixed_order, |ui| {
+                egui::ComboBox::from_id_salt("lib-sort")
+                    .selected_text(if fixed_order {
+                        t("lib.sort_mine")
+                    } else {
+                        sort_name(self.q.sort)
+                    })
+                    .show_ui(ui, |ui| {
+                        for s in [Sort::Recent, Sort::Title, Sort::Added, Sort::Rating] {
+                            ui.selectable_value(&mut self.q.sort, s, sort_name(s));
+                        }
+                    });
+            });
+            if ui.button("⟳").on_hover_text(t("lib.rescan")).clicked() {
+                out.push(Action::Rescan);
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .button("⚙")
+                    .on_hover_text(format!("{} (Ctrl+,)", t("set.title")))
+                    .clicked()
+                {
+                    out.push(Action::Settings);
+                }
+                ui.menu_button(format!("🌐 {}", i18n::current().native), |ui| {
+                    let sys = i18n::LANGS[i18n::system_lang()].native;
+                    if ui
+                        .selectable_label(store.language.is_none(), tf("lang.system", &[sys]))
+                        .clicked()
+                    {
+                        out.push(Action::Language(None));
+                    }
+                    ui.separator();
+                    for lg in i18n::LANGS {
+                        let on = store.language.as_deref() == Some(lg.code);
+                        if ui.selectable_label(on, lg.native).clicked() {
+                            out.push(Action::Language(Some(lg.code.to_string())));
+                        }
+                    }
+                })
+                .response
+                .on_hover_text(t("menu.language"));
+                let icon = match store.ui_theme {
+                    UiTheme::System => "◐",
+                    UiTheme::Night => "☾",
+                    UiTheme::Day => "☀",
+                };
+                ui.menu_button(icon, |ui| {
+                    for (th, name) in [
+                        (UiTheme::System, t("theme.system")),
+                        (UiTheme::Night, t("theme.night")),
+                        (UiTheme::Day, t("theme.day")),
+                    ] {
+                        if ui.selectable_label(store.ui_theme == th, name).clicked() {
+                            out.push(Action::Theme(th));
+                        }
+                    }
+                })
+                .response
+                .on_hover_text(t("menu.theme"));
+                if ui
+                    .button(t("btn.open_file"))
+                    .on_hover_text("Ctrl+O")
+                    .clicked()
+                {
+                    out.push(Action::OpenFile);
+                }
+                let _ = l;
+            });
+        });
+    }
+
+    /// Ctrl+A, Esc, Delete, Q (not while typing in the search box).
+    fn keys(&mut self, ui: &egui::Ui, store: &Store, out: &mut Vec<Action>) {
+        if ui.ctx().egui_wants_keyboard_input() {
+            return;
+        }
+        let (all, esc, del, q) = ui.input(|i| {
+            (
+                i.modifiers.command && i.key_pressed(egui::Key::A),
+                i.key_pressed(egui::Key::Escape),
+                i.key_pressed(egui::Key::Delete),
+                !i.modifiers.command && i.key_pressed(egui::Key::Q),
+            )
+        });
+        if all {
+            let items: Vec<&Item> = self.page.items.iter().collect();
+            self.selected = shelf::paths(store, &items).into_iter().collect();
+        }
+        if esc {
+            if !self.selected.is_empty() {
+                self.selected.clear();
+            } else if self.q.series.is_some() {
+                self.q.series = None;
+            }
+        }
+        if self.selected.is_empty() {
+            return;
+        }
+        let sel: Vec<PathBuf> = self.selected.iter().cloned().collect();
+        if del {
+            out.push(Action::Hide(sel.clone(), self.q.shelf != Shelf::Hidden));
+            self.selected.clear();
+        } else if q {
+            let all_queued = sel.iter().all(|p| store.queue.contains(p));
+            out.push(Action::Queue(sel, !all_queued));
+        }
+    }
+
+    fn selection_bar(&mut self, ui: &mut egui::Ui, store: &Store, l: &Look, out: &mut Vec<Action>) {
+        let sel: Vec<PathBuf> = {
+            let mut v: Vec<PathBuf> = self.selected.iter().cloned().collect();
+            v.sort();
+            v
+        };
+        egui::Frame::NONE
+            .fill(l.panel2)
+            .corner_radius(CornerRadius::same(10))
+            .inner_margin(egui::Margin::symmetric(12, 6))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(tf("lib.n_selected", &[&sel.len().to_string()]))
+                            .strong(),
+                    );
+                    ui.add_space(8.0);
+                    let all_queued = sel.iter().all(|p| store.queue.contains(p));
+                    if ui
+                        .button(if all_queued {
+                            t("lib.unqueue")
+                        } else {
+                            t("lib.queue_add")
+                        })
+                        .on_hover_text("Q")
+                        .clicked()
+                    {
+                        out.push(Action::Queue(sel.clone(), !all_queued));
+                    }
+                    ui.menu_button(format!("★ {}", t("lib.rating")), |ui| {
+                        rating_menu(ui, |r| out.push(Action::Rate(sel.clone(), r)));
+                    });
+                    if ui.button(t("lib.mark_read")).clicked() {
+                        out.push(Action::MarkRead(sel.clone(), true));
+                    }
+                    if ui.button(t("lib.mark_unread")).clicked() {
+                        out.push(Action::MarkRead(sel.clone(), false));
+                    }
+                    if ui.button(t("lib.merge")).clicked() {
+                        self.merge = Some(MergeDialog {
+                            books: sel.clone(),
+                            search: String::new(),
+                        });
+                    }
+                    let hidden_view = self.q.shelf == Shelf::Hidden;
+                    if ui
+                        .button(if hidden_view {
+                            t("lib.unhide")
+                        } else {
+                            t("lib.hide")
+                        })
+                        .on_hover_text("Delete")
+                        .clicked()
+                    {
+                        out.push(Action::Hide(sel.clone(), !hidden_view));
+                        self.selected.clear();
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .button(format!("✕ {}", t("lib.clear_sel")))
+                            .on_hover_text("Esc")
+                            .clicked()
+                        {
+                            self.selected.clear();
+                        }
+                    });
+                });
+            });
+    }
+
+    fn title_row(&mut self, ui: &mut egui::Ui, store: &Store, l: &Look, out: &mut Vec<Action>) {
+        if let Some(group) = self.q.series.clone() {
+            let books: Vec<usize> = self
+                .page
+                .items
+                .iter()
+                .flat_map(|i| i.books.clone())
+                .collect();
+            ui.horizontal(|ui| {
+                if ui.button(format!("‹ {}", t("lib.back"))).clicked() {
+                    self.q.series = None;
+                    self.selected.clear();
+                }
+                if let Some(&first) = books.first() {
+                    let e = &store.entries[first];
+                    let name = if e.series.is_empty() {
+                        &e.title
+                    } else {
+                        &e.series
+                    };
+                    ui.label(egui::RichText::new(name).size(20.0).strong());
+                    ui.label(
+                        egui::RichText::new(tf("lib.volumes", &[&books.len().to_string()]))
+                            .color(l.dim),
+                    );
+                    ui.add_space(10.0);
+                    let r = shelf::series_rating(store, &group, &books);
+                    if let Some(v) = stars(ui, r, 16.0, l, true) {
+                        out.push(Action::RateSeries(group.clone(), v));
+                    }
+                }
+            });
+            if self.page.reorderable {
+                ui.label(
+                    egui::RichText::new(t("lib.drag_volumes"))
+                        .size(12.0)
+                        .color(l.dim),
+                );
+            }
+            ui.add_space(12.0);
+            return;
+        }
+        let (title, sub) = match &self.q.shelf {
+            Shelf::All => (t("lib.shelf"), t("lib.shelf_sub")),
+            Shelf::Reading => (t("lib.reading"), ""),
+            Shelf::Unread => (t("lib.unread"), ""),
+            Shelf::Finished => (t("lib.finished"), ""),
+            Shelf::Hidden => (t("lib.hidden"), t("lib.hidden_sub")),
+            Shelf::Queue => (t("lib.queue"), t("lib.queue_sub")),
+            Shelf::Bookmarks => (t("lib.bookmarks"), ""),
+            Shelf::Recent => (t("lib.recent"), t("lib.recent_sub")),
+            Shelf::NewVolumes => (t("lib.new_volumes"), t("lib.new_volumes_sub")),
+            Shelf::Tidy => (t("lib.tidy"), t("lib.tidy_sub")),
+            Shelf::Folder(_) => ("", ""),
+        };
+        let folder_name;
+        let title = if let Shelf::Folder(f) = &self.q.shelf {
+            folder_name = f
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| f.display().to_string());
+            folder_name.as_str()
+        } else {
+            title
+        };
+        if !self.page.reading.is_empty() || !self.page.up_next.is_empty() {
+            return; // the continue row has its own heading; the shelf heading follows it
+        }
+        heading(ui, title, sub, l);
+    }
+
+    fn continue_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        store: &Store,
+        bg: &mut Background,
+        l: &Look,
+        out: &mut Vec<Action>,
+    ) {
+        heading(ui, t("lib.continue"), t("lib.continue_sub"), l);
+        let reading = self.page.reading.clone();
+        let up_next = self.page.up_next.clone();
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(18.0, 18.0);
+            for (i, next) in reading
+                .iter()
+                .map(|&i| (i, false))
+                .chain(up_next.iter().map(|&i| (i, true)))
+            {
+                let e = &store.entries[i];
+                let resp = continue_card(ui, store, bg, l, e, next);
+                if resp.clicked() {
+                    out.push(Action::Open(e.path.clone()));
+                }
+                let path = e.path.clone();
+                resp.context_menu(|ui| {
+                    if ui.button(t("lib.open")).clicked() {
+                        out.push(Action::Open(path.clone()));
+                        ui.close();
+                    }
+                    if next {
+                        if ui.button(t("lib.unqueue")).clicked() {
+                            out.push(Action::Queue(vec![path.clone()], false));
+                            ui.close();
+                        }
+                    } else if ui.button(t("lib.off_continue")).clicked() {
+                        out.push(Action::OffContinue(path.clone()));
+                        ui.close();
+                    }
+                    if ui.button(t("lib.mark_read")).clicked() {
+                        out.push(Action::MarkRead(vec![path.clone()], true));
+                        ui.close();
+                    }
+                });
+            }
+        });
+        ui.add_space(26.0);
+        let title = match &self.q.shelf {
+            Shelf::Reading => t("lib.reading"),
+            _ => t("lib.shelf"),
+        };
+        heading(ui, title, t("lib.shelf_sub"), l);
+    }
+
+    fn grid(
+        &mut self,
+        ui: &mut egui::Ui,
+        store: &Store,
+        bg: &mut Background,
+        l: &Look,
+        out: &mut Vec<Action>,
+    ) {
+        let cover_w = 138.0;
+        let cover_h = cover_w / 0.7;
+        let gap = vec2(26.0, 18.0);
+        let cell = vec2(cover_w, cover_h + 66.0);
+        let avail = ui.available_width();
+        let cols = (((avail + gap.x) / (cell.x + gap.x)).floor() as usize).max(1);
+        let n = self.page.items.len();
+        let stacks = self.q.series.is_none();
+        let hidden_view = self.q.shelf == Shelf::Hidden;
+        let reorder = self.page.reorderable;
+        let pointer = ui.ctx().pointer_interact_pos();
+        let mods = ui.input(|i| i.modifiers);
+        let mut slots: Vec<(usize, Rect)> = Vec::new();
+        let mut click: Option<(usize, egui::Modifiers)> = None;
+        let mut drag_start: Option<usize> = None;
+        let mut drag_end = false;
+        let mut open_merge: Option<Vec<PathBuf>> = None;
+        let mut trash: Option<Vec<PathBuf>> = None;
+        let moving: HashSet<PathBuf> = self
+            .drag
+            .as_ref()
+            .map(|d| d.moving.iter().cloned().collect())
+            .unwrap_or_default();
+
+        for row_start in (0..n).step_by(cols) {
+            let (row_rect, _) = ui.allocate_exact_size(vec2(avail, cell.y + 10.0), Sense::hover());
+            if !ui.is_rect_visible(row_rect) {
+                ui.add_space(gap.y);
+                continue;
+            }
+            for col in 0..cols {
+                let k = row_start + col;
+                if k >= n {
+                    break;
+                }
+                let it = self.page.items[k].clone();
+                let e = &store.entries[it.books[0]];
+                let min = row_rect.min + vec2(col as f32 * (cell.x + gap.x), 10.0);
+                let cell_rect = Rect::from_min_size(min, cell);
+                slots.push((k, cell_rect));
+                let sense = if reorder {
+                    Sense::click_and_drag()
+                } else {
+                    Sense::click()
+                };
+                let resp = ui.interact(cell_rect, ui.scope_id().with(("item", &e.path)), sense);
+                let is_stack = stacks && it.books.len() > 1;
+                let selected = self.item_selected(store, &it);
+                let dimmed = moving.contains(&e.path);
+                let lift = if resp.hovered() && self.drag.is_none() {
+                    -4.0
+                } else {
+                    0.0
+                };
+                let cover =
+                    Rect::from_min_size(min, vec2(cover_w, cover_h)).translate(vec2(0.0, lift));
+                if is_stack {
+                    let p = ui.painter();
+                    for s in (1..=2).rev() {
+                        let r = cover.translate(vec2(6.0 * s as f32, -6.0 * s as f32));
+                        p.rect_filled(
+                            r,
+                            CornerRadius::same(4),
+                            if s == 1 { l.panel2 } else { l.line },
+                        );
+                    }
+                }
+                paint_cover(ui, bg, cover, e, l);
+                let p = ui.painter();
+                if dimmed {
+                    p.rect_filled(cover, CornerRadius::same(3), l.bg.gamma_multiply(0.7));
+                }
+                let stats: Vec<shelf::Stat> =
+                    it.books.iter().map(|&i| self.index.stats[i]).collect();
+                let f = if is_stack {
+                    stats.iter().map(|s| s.progress.unwrap_or(0.0)).sum::<f32>()
+                        / stats.len() as f32
+                } else {
+                    stats[0].progress.unwrap_or(0.0)
+                };
+                if is_stack {
+                    badge(
+                        p,
+                        cover.right_top() + vec2(-8.0, 8.0),
+                        tf("lib.volumes", &[&it.books.len().to_string()]),
+                        Color32::from_black_alpha(190),
+                        true,
+                    );
+                } else if stats[0].finished() {
+                    badge(
+                        p,
+                        cover.left_top() + vec2(8.0, 8.0),
+                        t("lib.done").to_string(),
+                        Color32::from_rgb(0x3A, 0xA5, 0x8A),
+                        false,
+                    );
+                }
+                // read-next ribbon (also a button on hover)
+                let queued_all = it
+                    .books
+                    .iter()
+                    .all(|&i| store.queue.contains(&store.entries[i].path));
+                let ribbon = Rect::from_min_size(
+                    pos2(
+                        cover.right() - (if is_stack { 58.0 } else { 26.0 }),
+                        cover.top(),
+                    ),
+                    vec2(16.0, 24.0),
+                );
+                if !hidden_view && (queued_all || resp.hovered()) {
+                    paint_ribbon(
+                        p,
+                        ribbon,
+                        if queued_all {
+                            l.accent
+                        } else {
+                            Color32::from_white_alpha(150)
+                        },
+                    );
+                }
+                if selected {
+                    p.rect_stroke(
+                        cover.expand(3.0),
+                        CornerRadius::same(6),
+                        Stroke::new(3.0, l.accent),
+                        egui::StrokeKind::Outside,
+                    );
+                    let c = cover.left_bottom() + vec2(14.0, -14.0);
+                    p.circle_filled(c, 10.0, l.accent);
+                    p.text(
+                        c,
+                        Align2::CENTER_CENTER,
+                        "✔",
+                        FontId::proportional(12.0),
+                        Color32::WHITE,
+                    );
+                }
+                progress_bar(
+                    p,
+                    Rect::from_min_size(pos2(min.x, min.y + cover_h + 8.0), vec2(cover_w, 3.0)),
+                    f,
+                    l,
+                );
+                let title = shelf::item_title(store, &it);
+                let galley = text_rows(p, title, 13.0, l.ink, cover_w, 2);
+                let ty = min.y + cover_h + 16.0;
+                let th = galley.size().y;
+                p.galley(pos2(min.x, ty), galley, l.ink);
+                // stars, or why the book needs tidying
+                let star_y = ty + th.max(17.0) + 4.0;
+                let star_rect = Rect::from_min_size(pos2(min.x, star_y), vec2(cover_w, 16.0));
+                let mut star_clicked = None;
+                if let Some(note) = &it.note {
+                    let text = match note {
+                        Note::Ungrouped => t("lib.note_ungrouped").to_string(),
+                        Note::Duplicate(v) => tf("lib.note_duplicate", &[&v.to_string()]),
+                        Note::Gaps(g) => tf(
+                            "lib.note_gaps",
+                            &[&g.iter().map(u32::to_string).collect::<Vec<_>>().join(", ")],
+                        ),
+                    };
+                    p.text(
+                        star_rect.left_top(),
+                        Align2::LEFT_TOP,
+                        text,
+                        FontId::proportional(12.0),
+                        l.accent,
+                    );
+                } else if !hidden_view {
+                    let r = if is_stack {
+                        it.group
+                            .as_deref()
+                            .and_then(|g| shelf::series_rating(store, g, &it.books))
+                    } else {
+                        (e.rating > 0).then_some((e.rating as f32, true))
+                    };
+                    if r.is_some() || resp.hovered() || ui.rect_contains_pointer(star_rect) {
+                        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(star_rect));
+                        star_clicked = stars(&mut child, r, 14.0, l, true);
+                    }
+                }
+                if let Some(v) = star_clicked {
+                    match (&it.group, is_stack) {
+                        (Some(g), true) => out.push(Action::RateSeries(g.clone(), v)),
+                        _ => out.push(Action::Rate(vec![e.path.clone()], v)),
+                    }
+                    continue;
+                }
+                let ribbon_hit = !hidden_view
+                    && resp.clicked()
+                    && resp
+                        .interact_pointer_pos()
+                        .is_some_and(|p| ribbon.expand(4.0).contains(p));
+                if ribbon_hit {
+                    out.push(Action::Queue(shelf::paths(store, &[&it]), !queued_all));
+                } else if resp.clicked() {
+                    click = Some((k, mods));
+                }
+                if resp.hovered() && self.drag.is_none() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                if reorder && resp.drag_started() {
+                    drag_start = Some(k);
+                }
+                if resp.drag_stopped() {
+                    drag_end = true;
+                }
+                let resp = resp.on_hover_text(e.path.display().to_string());
+                // context menu: acts on the selection if this item is in it
+                let targets = self.targets(store, &it);
+                let single = targets.len() == 1 || (is_stack && !selected);
+                resp.context_menu(|ui| {
+                    ui.set_min_width(200.0);
+                    if !is_stack && targets.len() == 1 && ui.button(t("lib.open")).clicked() {
+                        out.push(Action::Open(e.path.clone()));
+                        ui.close();
+                    }
+                    if is_stack && !selected && ui.button(t("lib.open_series")).clicked() {
+                        self.q.series = it.group.clone();
+                        ui.close();
+                    }
+                    let all_q = targets.iter().all(|p| store.queue.contains(p));
+                    if ui
+                        .button(if all_q {
+                            t("lib.unqueue")
+                        } else {
+                            t("lib.queue_add")
+                        })
+                        .clicked()
+                    {
+                        out.push(Action::Queue(targets.clone(), !all_q));
+                        ui.close();
+                    }
+                    ui.menu_button(t("lib.rating"), |ui| {
+                        rating_menu(ui, |r| out.push(Action::Rate(targets.clone(), r)));
+                    });
+                    if is_stack && !selected {
+                        ui.menu_button(t("lib.series_rating"), |ui| {
+                            rating_menu(ui, |r| {
+                                out.push(Action::RateSeries(
+                                    it.group.clone().unwrap_or_default(),
+                                    r,
+                                ))
+                            });
+                        });
+                    }
+                    ui.separator();
+                    if ui.button(t("lib.mark_read")).clicked() {
+                        out.push(Action::MarkRead(targets.clone(), true));
+                        ui.close();
+                    }
+                    if ui.button(t("lib.mark_unread")).clicked() {
+                        out.push(Action::MarkRead(targets.clone(), false));
+                        ui.close();
+                    }
+                    if single
+                        && !is_stack
+                        && stats[0].reading()
+                        && !stats[0].off_continue
+                        && ui.button(t("lib.off_continue")).clicked()
+                    {
+                        out.push(Action::OffContinue(e.path.clone()));
+                        ui.close();
+                    }
+                    ui.separator();
+                    if ui.button(t("lib.merge")).clicked() {
+                        open_merge = Some(targets.clone());
+                        ui.close();
+                    }
+                    let in_stack = targets.iter().any(|p| {
+                        store
+                            .entries
+                            .iter()
+                            .any(|b| &b.path == p && !b.group.starts_with("one:"))
+                    });
+                    if in_stack && ui.button(t("lib.unmerge")).clicked() {
+                        out.push(Action::SetSeries(
+                            targets.clone(),
+                            String::new(),
+                            String::new(),
+                        ));
+                        ui.close();
+                    }
+                    if single && ui.button(t("lib.reveal")).clicked() {
+                        out.push(Action::Reveal(e.path.clone()));
+                        ui.close();
+                    }
+                    ui.separator();
+                    if hidden_view {
+                        if ui.button(t("lib.unhide")).clicked() {
+                            out.push(Action::Hide(targets.clone(), false));
+                            ui.close();
+                        }
+                    } else if ui
+                        .add(egui::Button::new(t("lib.hide")).shortcut_text("Delete"))
+                        .clicked()
+                    {
+                        out.push(Action::Hide(targets.clone(), true));
+                        ui.close();
+                    }
+                    if ui
+                        .button(egui::RichText::new(t("lib.trash")).color(l.accent))
+                        .clicked()
+                    {
+                        trash = Some(targets.clone());
+                        ui.close();
+                    }
+                });
+            }
+            // wooden ledge under each row
+            let shelf_r = Rect::from_min_max(
+                pos2(row_rect.left() - 6.0, row_rect.bottom() - 2.0),
+                pos2(row_rect.right() + 6.0, row_rect.bottom() + 6.0),
+            );
+            let p = ui.painter();
+            p.rect_filled(
+                shelf_r.translate(vec2(0.0, 3.0)),
+                CornerRadius::same(3),
+                Color32::from_black_alpha(50),
+            );
+            p.rect_filled(shelf_r, CornerRadius::same(3), l.shelf);
+            ui.add_space(gap.y);
+        }
+
+        if let Some(b) = open_merge {
+            self.merge = Some(MergeDialog {
+                books: b,
+                search: String::new(),
+            });
+        }
+        if trash.is_some() {
+            self.confirm_trash = trash;
+        }
+        if let Some((k, m)) = click {
+            self.click(store, k, m, out);
+        }
+
+        // ---- drag to reorder
+        if let Some(k) = drag_start {
+            let it = &self.page.items[k];
+            let moving = if self.item_selected(store, it) {
+                // keep the page's order among the moved books
+                let items: Vec<&Item> = self
+                    .page
+                    .items
+                    .iter()
+                    .filter(|i| self.item_selected(store, i))
+                    .collect();
+                shelf::paths(store, &items)
+            } else {
+                shelf::paths(store, &[it])
+            };
+            self.drag = Some(Drag { moving, to: None });
+        }
+        if let Some(d) = &mut self.drag {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            if let Some(pos) = pointer {
+                // nearest slot; before or after it by which half the pointer is on
+                d.to = slots
+                    .iter()
+                    .min_by(|a, b| {
+                        a.1.center()
+                            .distance(pos)
+                            .partial_cmp(&b.1.center().distance(pos))
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                    })
+                    .map(|(k, r)| if pos.x > r.center().x { k + 1 } else { *k });
+                if let Some(to) = d.to {
+                    let x_rect = slots
+                        .iter()
+                        .find(|(k, _)| *k == to)
+                        .map(|(_, r)| (r.left() - gap.x / 2.0, r))
+                        .or_else(|| {
+                            slots
+                                .iter()
+                                .find(|(k, _)| k + 1 == to)
+                                .map(|(_, r)| (r.right() + gap.x / 2.0, r))
+                        });
+                    if let Some((x, r)) = x_rect {
+                        ui.painter().line_segment(
+                            [pos2(x, r.top()), pos2(x, r.top() + cover_h)],
+                            Stroke::new(3.0, l.accent),
+                        );
+                    }
+                }
+                // scroll while dragging near the edges
+                let clip = ui.clip_rect();
+                if pos.y < clip.top() + 40.0 {
+                    ui.scroll_with_delta(vec2(0.0, 12.0));
+                } else if pos.y > clip.bottom() - 40.0 {
+                    ui.scroll_with_delta(vec2(0.0, -12.0));
+                }
+                ui.ctx().request_repaint();
+            }
+            let released = drag_end || !ui.input(|i| i.pointer.any_down());
+            if released {
+                let d = self.drag.take().unwrap();
+                if let Some(to) = d.to {
+                    let order = reorder_paths(store, &self.page.items, &d.moving, to);
+                    match &self.q.series {
+                        Some(g) => out.push(Action::VolumeOrder(g.clone(), order)),
+                        None => out.push(Action::QueueOrder(order)),
+                    }
+                }
+            }
+        }
+    }
+
+    /// A click on item `k`: open it, or change the selection with Ctrl / Shift (or any
+    /// click while something is selected).
+    fn click(&mut self, store: &Store, k: usize, m: egui::Modifiers, out: &mut Vec<Action>) {
+        let it = self.page.items[k].clone();
+        let paths = shelf::paths(store, &[&it]);
+        if m.shift {
+            let a = self.anchor.unwrap_or(k);
+            let (lo, hi) = (a.min(k), a.max(k));
+            if !m.command {
+                self.selected.clear();
+            }
+            for j in lo..=hi {
+                let items = [&self.page.items[j]];
+                self.selected.extend(shelf::paths(store, &items));
+            }
+            return;
+        }
+        if m.command || !self.selected.is_empty() {
+            if self.item_selected(store, &it) {
+                for p in &paths {
+                    self.selected.remove(p);
+                }
+            } else {
+                self.selected.extend(paths);
+            }
+            self.anchor = Some(k);
+            return;
+        }
+        self.anchor = Some(k);
+        if self.q.series.is_none() && it.books.len() > 1 {
+            self.q.series = it.group.clone();
+        } else {
+            out.push(Action::Open(paths[0].clone()));
+        }
+    }
+
+    // ------------------------------------------------------------------ bookmarks
+
+    fn bookmarks(
+        &mut self,
+        ui: &mut egui::Ui,
+        store: &Store,
+        bg: &mut Background,
+        l: &Look,
+        out: &mut Vec<Action>,
+    ) {
+        heading(ui, t("lib.bookmarks"), t("lib.bookmarks_sub"), l);
+        if store.bookmarks.is_empty() {
+            ui.add_space(20.0);
+            ui.label(egui::RichText::new(t("lib.no_bookmarks")).color(l.dim));
+            return;
+        }
+        let needle = self.q.search.to_lowercase();
+        let mut order: Vec<usize> = (0..store.bookmarks.len()).collect();
+        order.sort_by_key(|&i| std::cmp::Reverse(store.bookmarks[i].created));
+        let width = ui.available_width().min(760.0);
+        for i in order {
+            let b = &store.bookmarks[i];
+            let e = store.entries.iter().find(|e| e.path == b.book);
+            let title = e
+                .map(|e| e.title.clone())
+                .unwrap_or_else(|| library::display_title(&b.book));
+            if !needle.is_empty()
+                && !title.to_lowercase().contains(&needle)
+                && !b.note.to_lowercase().contains(&needle)
+                && !b.excerpt.to_lowercase().contains(&needle)
+            {
+                continue;
+            }
+            let (rect, resp) = ui.allocate_exact_size(vec2(width, 92.0), Sense::click());
+            if !ui.is_rect_visible(rect) {
+                continue;
+            }
+            let p = ui.painter();
+            p.rect_filled(
+                rect,
+                CornerRadius::same(10),
+                if resp.hovered() { l.panel2 } else { l.card },
+            );
+            let cover = Rect::from_min_size(rect.min + vec2(12.0, 10.0), vec2(52.0, 72.0));
+            match e {
+                Some(e) => paint_cover(ui, bg, cover, e, l),
+                None => {
+                    ui.painter()
+                        .rect_filled(cover, CornerRadius::same(3), l.panel2);
+                }
+            }
+            let p = ui.painter();
+            let x = cover.right() + 14.0;
+            let w = rect.right() - x - 40.0;
+            p.galley(
+                pos2(x, rect.top() + 12.0),
+                text_rows(p, title, 15.0, l.ink, w, 1),
+                l.ink,
+            );
+            let where_ = if b.excerpt.is_empty() {
+                let total = store
+                    .books
+                    .get(&Store::key(&b.book))
+                    .map(|s| s.page_count)
+                    .unwrap_or(0);
+                if total > 0 {
+                    tf(
+                        "lib.page_of",
+                        &[&(b.page + 1).to_string(), &total.to_string()],
+                    )
+                } else {
+                    tf("lib.page", &[&(b.page + 1).to_string()])
+                }
+            } else {
+                let total = store
+                    .books
+                    .get(&Store::key(&b.book))
+                    .map(|s| s.page_count)
+                    .unwrap_or(0)
+                    .max(1);
+                format!("{:.0}%", b.text_offset as f32 * 100.0 / total as f32)
+            };
+            let detail = format!("{where_} · {}", ago(b.created));
+            p.text(
+                pos2(x, rect.top() + 36.0),
+                Align2::LEFT_TOP,
+                detail,
+                FontId::proportional(12.0),
+                l.accent,
+            );
+            let line = if !b.note.is_empty() {
+                &b.note
+            } else {
+                &b.excerpt
+            };
+            if !line.is_empty() {
+                p.galley(
+                    pos2(x, rect.top() + 56.0),
+                    text_rows(p, line.clone(), 13.0, l.dim, w, 1),
+                    l.dim,
+                );
+            }
+            let close =
+                Rect::from_center_size(rect.right_center() - vec2(22.0, 0.0), vec2(26.0, 26.0));
+            let hit_close = resp.hovered() && ui.rect_contains_pointer(close);
+            if resp.hovered() {
+                p.text(
+                    close.center(),
+                    Align2::CENTER_CENTER,
+                    "✕",
+                    FontId::proportional(14.0),
+                    if hit_close { l.accent } else { l.dim },
+                );
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if resp.clicked() {
+                if hit_close {
+                    out.push(Action::RemoveBookmark(i));
+                } else {
+                    out.push(Action::OpenAt(b.book.clone(), b.page, b.text_offset));
+                }
+            }
+            ui.add_space(8.0);
+        }
+    }
+
+    // ------------------------------------------------------------------ dialogs
+
+    fn dialogs(&mut self, ctx: &egui::Context, store: &Store, l: &Look, out: &mut Vec<Action>) {
+        if let Some(books) = self.confirm_trash.clone() {
+            let mut open = true;
+            let mut done = false;
+            egui::Window::new(t("lib.trash_title"))
+                .collapsible(false)
+                .resizable(false)
+                .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
+                .open(&mut open)
+                .show(ctx, |ui| {
+                    ui.set_max_width(460.0);
+                    ui.label(tf("lib.trash_body", &[&books.len().to_string()]));
+                    ui.add_space(6.0);
+                    egui::ScrollArea::vertical()
+                        .max_height(160.0)
+                        .show(ui, |ui| {
+                            for b in &books {
+                                ui.label(
+                                    egui::RichText::new(b.display().to_string())
+                                        .size(12.0)
+                                        .color(l.dim),
+                                );
+                            }
+                        });
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    egui::RichText::new(t("lib.trash_go")).color(Color32::WHITE),
+                                )
+                                .fill(l.accent),
+                            )
+                            .clicked()
+                        {
+                            out.push(Action::Trash(books.clone()));
+                            self.selected.clear();
+                            done = true;
+                        }
+                        if ui.button(t("btn.cancel")).clicked() {
+                            done = true;
+                        }
+                    });
+                });
+            if done || !open {
+                self.confirm_trash = None;
+            }
+        }
+
+        if let Some(m) = &mut self.merge {
+            let mut open = true;
+            let mut done = false;
+            // candidate stacks: those in the same folders as the books first, then by name
+            let dirs: HashSet<&Path> = m.books.iter().filter_map(|b| b.parent()).collect();
+            let mut stacks: Vec<(String, String, usize, bool)> = Vec::new();
+            let mut seen: HashMap<&str, usize> = HashMap::new();
+            for e in store
+                .entries
+                .iter()
+                .filter(|e| !e.hidden && !e.group.starts_with("one:"))
+            {
+                let near = e.path.parent().is_some_and(|d| dirs.contains(d));
+                match seen.get(e.group.as_str()) {
+                    Some(&k) => {
+                        stacks[k].2 += 1;
+                        stacks[k].3 |= near;
+                    }
+                    None => {
+                        seen.insert(e.group.as_str(), stacks.len());
+                        let name = if e.series.is_empty() {
+                            e.title.clone()
+                        } else {
+                            e.series.clone()
+                        };
+                        stacks.push((e.group.clone(), name, 1, near));
+                    }
+                }
+            }
+            let needle = m.search.to_lowercase();
+            stacks.retain(|s| needle.is_empty() || s.1.to_lowercase().contains(&needle));
+            stacks.sort_by(|a, b| {
+                b.3.cmp(&a.3)
+                    .then_with(|| natord::compare_ignore_case(&a.1, &b.1))
+            });
+            egui::Window::new(t("lib.merge_title"))
+                .collapsible(false)
+                .resizable(false)
+                .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
+                .open(&mut open)
+                .show(ctx, |ui| {
+                    ui.set_width(420.0);
+                    ui.label(tf("lib.merge_body", &[&m.books.len().to_string()]));
+                    ui.add_space(6.0);
+                    ui.add(
+                        egui::TextEdit::singleline(&mut m.search)
+                            .hint_text(t("lib.search"))
+                            .desired_width(f32::INFINITY),
+                    );
+                    ui.add_space(6.0);
+                    egui::ScrollArea::vertical()
+                        .max_height(300.0)
+                        .show(ui, |ui| {
+                            for (g, name, n, near) in stacks.iter().take(200) {
+                                let label =
+                                    format!("{name}  ·  {}", tf("lib.volumes", &[&n.to_string()]));
+                                let r = ui.selectable_label(
+                                    false,
+                                    egui::RichText::new(label).color(if *near {
+                                        l.ink
+                                    } else {
+                                        l.dim
+                                    }),
+                                );
+                                if r.clicked() {
+                                    out.push(Action::SetSeries(
+                                        m.books.clone(),
+                                        g.clone(),
+                                        name.clone(),
+                                    ));
+                                    done = true;
+                                }
+                            }
+                        });
+                    ui.add_space(6.0);
+                    if !m.search.trim().is_empty()
+                        && ui.button(tf("lib.merge_new", &[m.search.trim()])).clicked()
+                    {
+                        let name = m.search.trim().to_string();
+                        let anchor = m
+                            .books
+                            .first()
+                            .and_then(|b| b.parent())
+                            .map(|p| p.to_string_lossy().to_lowercase())
+                            .unwrap_or_default();
+                        let group = format!("{anchor}|{}", library_key(&name));
+                        out.push(Action::SetSeries(m.books.clone(), group, name));
+                        done = true;
+                    }
+                });
+            if done || !open {
+                self.merge = None;
+                self.selected.clear();
+            }
+        }
+    }
+}
+
+fn library_key(name: &str) -> String {
+    manga_readers_room::naming::compact(name)
+}
+
+/// New full order after moving `moving` to insertion index `to` among `items`.
+fn reorder_paths(store: &Store, items: &[Item], moving: &[PathBuf], to: usize) -> Vec<PathBuf> {
+    let all: Vec<PathBuf> = items
+        .iter()
+        .flat_map(|it| it.books.iter().map(|&i| store.entries[i].path.clone()))
+        .collect();
+    // the insertion point counted in books, then shifted past the moved ones before it
+    let before: usize = items.iter().take(to).map(|it| it.books.len()).sum();
+    let shift = all
+        .iter()
+        .take(before)
+        .filter(|p| moving.contains(p))
+        .count();
+    let mut rest: Vec<PathBuf> = all.into_iter().filter(|p| !moving.contains(p)).collect();
+    let at = (before - shift).min(rest.len());
+    for (k, p) in moving.iter().enumerate() {
+        rest.insert(at + k, p.clone());
+    }
+    rest
+}
+
+fn flip(v: &mut Vec<PathBuf>, p: &Path) {
+    if let Some(i) = v.iter().position(|x| x == p) {
+        v.remove(i);
+    } else {
+        v.push(p.to_path_buf());
+    }
+}
+
+fn rating_menu(ui: &mut egui::Ui, mut set: impl FnMut(u8)) {
+    for r in (1..=5u8).rev() {
+        if ui.button("★".repeat(r as usize)).clicked() {
+            set(r);
+            ui.close();
+        }
+    }
+    ui.separator();
+    if ui.button(t("lib.rating_clear")).clicked() {
+        set(0);
+        ui.close();
+    }
+}
+
+/// Five stars. `value`: the rating and whether it is the reader's own (dim = an average).
+/// Returns a clicked rating (clicking the current one clears it).
+fn stars(
+    ui: &mut egui::Ui,
+    value: Option<(f32, bool)>,
+    size: f32,
+    l: &Look,
+    interactive: bool,
+) -> Option<u8> {
+    let (rect, resp) = ui.allocate_exact_size(
+        vec2(size * 5.0 + 4.0 * 4.0, size),
+        if interactive {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    let hover = resp
+        .hover_pos()
+        .map(|p| (((p.x - rect.left()) / (size + 4.0)).floor() as i32 + 1).clamp(1, 5) as u8);
+    let (v, own) = value.unwrap_or((0.0, true));
+    let p = ui.painter();
+    for k in 1..=5u8 {
+        let c = pos2(
+            rect.left() + (k - 1) as f32 * (size + 4.0) + size / 2.0,
+            rect.center().y,
         );
-        p.rect_stroke(
-            rect,
-            CornerRadius::same(14),
-            Stroke::new(1.0, l.line),
-            egui::StrokeKind::Inside,
-        );
-        let cover = Rect::from_min_size(rect.min + vec2(14.0, 14.0), vec2(86.0, 122.0));
-        paint_cover(ui, bg, cover, e, l);
-        let p = ui.painter();
-        let x = cover.right() + 14.0;
-        let title = p.layout(
-            e.title.clone(),
-            FontId::proportional(15.0),
-            l.ink,
-            rect.right() - x - 12.0,
-        );
-        let th = title.size().y;
-        p.galley(pos2(x, rect.top() + 16.0), title, l.ink);
-        let kind = match e.kind {
-            Kind::Comic => t("lib.comic"),
-            Kind::Novel => t("lib.novel"),
+        let filled = match hover {
+            Some(h) => k <= h,
+            None => (k as f32) <= v + 0.25,
+        };
+        let color = if hover.is_some() {
+            if filled { l.accent } else { l.line }
+        } else if filled {
+            if own {
+                Color32::from_rgb(0xE8, 0xB4, 0x4C)
+            } else {
+                l.dim
+            }
+        } else {
+            l.line
         };
         p.text(
-            pos2(x, rect.top() + 22.0 + th),
-            Align2::LEFT_TOP,
-            kind,
-            FontId::proportional(12.0),
-            l.dim,
+            c,
+            Align2::CENTER_CENTER,
+            if filled { "★" } else { "☆" },
+            FontId::proportional(size),
+            color,
         );
-        let (prog, last) = status(store, e);
-        let f = prog.unwrap_or(0.0);
+    }
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if resp.clicked()
+        && let Some(h) = hover
+    {
+        let current = if own { v.round() as u8 } else { 0 };
+        return Some(if h == current { 0 } else { h });
+    }
+    None
+}
+
+fn paint_ribbon(p: &egui::Painter, r: Rect, color: Color32) {
+    let pts = vec![
+        r.left_top(),
+        r.right_top(),
+        r.right_bottom(),
+        pos2(r.center().x, r.bottom() - 6.0),
+        r.left_bottom(),
+    ];
+    p.add(egui::Shape::convex_polygon(
+        pts,
+        color,
+        Stroke::new(1.0, Color32::from_black_alpha(60)),
+    ));
+}
+
+/// Text cut to `rows` lines, ending in "…" when it does not fit.
+fn text_rows(
+    p: &egui::Painter,
+    text: String,
+    size: f32,
+    color: Color32,
+    width: f32,
+    rows: usize,
+) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::single_section(
+        text,
+        egui::TextFormat::simple(FontId::proportional(size), color),
+    );
+    job.wrap = egui::text::TextWrapping {
+        max_width: width,
+        max_rows: rows,
+        break_anywhere: rows == 1,
+        overflow_character: Some('…'),
+    };
+    p.layout_job(job)
+}
+
+fn continue_card(
+    ui: &mut egui::Ui,
+    store: &Store,
+    bg: &mut Background,
+    l: &Look,
+    e: &Entry,
+    up_next: bool,
+) -> egui::Response {
+    let size = vec2(300.0, 150.0);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let hovered = resp.hovered();
+    let p = ui.painter();
+    p.rect_filled(
+        rect,
+        CornerRadius::same(14),
+        if hovered { l.panel2 } else { l.card },
+    );
+    p.rect_stroke(
+        rect,
+        CornerRadius::same(14),
+        Stroke::new(1.0, l.line),
+        egui::StrokeKind::Inside,
+    );
+    let cover = Rect::from_min_size(rect.min + vec2(14.0, 14.0), vec2(86.0, 122.0));
+    paint_cover(ui, bg, cover, e, l);
+    let p = ui.painter();
+    if up_next {
+        paint_ribbon(
+            p,
+            Rect::from_min_size(pos2(cover.right() - 22.0, cover.top()), vec2(14.0, 20.0)),
+            l.accent,
+        );
+    }
+    let x = cover.right() + 14.0;
+    let title = text_rows(p, e.title.clone(), 15.0, l.ink, rect.right() - x - 12.0, 2);
+    let th = title.size().y;
+    p.galley(pos2(x, rect.top() + 16.0), title, l.ink);
+    let kind = if up_next {
+        t("lib.up_next")
+    } else {
+        match e.kind {
+            Kind::Comic => t("lib.fmt_image"),
+            Kind::Novel => t("lib.fmt_text"),
+        }
+    };
+    p.text(
+        pos2(x, rect.top() + 22.0 + th),
+        Align2::LEFT_TOP,
+        kind,
+        FontId::proportional(12.0),
+        l.dim,
+    );
+    if !up_next {
+        let f = store.progress(&e.path).unwrap_or(0.0);
+        let last = store
+            .books
+            .get(&Store::key(&e.path))
+            .map(|b| b.last_opened)
+            .unwrap_or(0);
         let bar = Rect::from_min_size(
             pos2(x, rect.bottom() - 40.0),
             vec2(rect.right() - x - 14.0, 4.0),
@@ -806,154 +2195,25 @@ impl LibraryView {
             FontId::proportional(12.0),
             l.accent,
         );
-        if hovered {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        resp.clicked()
     }
-
-    fn shelf(
-        &mut self,
-        ui: &mut egui::Ui,
-        store: &Store,
-        bg: &mut Background,
-        l: &Look,
-        groups: &[Vec<&Entry>],
-        stack_series: bool,
-    ) -> Option<Action> {
-        let mut action = None;
-        let cover_w = 138.0;
-        let cover_h = cover_w / 0.7;
-        let gap = vec2(26.0, 18.0);
-        let cell = vec2(cover_w, cover_h + 46.0);
-        let avail = ui.available_width();
-        let cols = (((avail + gap.x) / (cell.x + gap.x)).floor() as usize).max(1);
-        for row in groups.chunks(cols) {
-            let (row_rect, _) = ui.allocate_exact_size(vec2(avail, cell.y + 14.0), Sense::hover());
-            // only paint rows on screen (big libraries stay fast)
-            if !ui.is_rect_visible(row_rect) {
-                ui.add_space(gap.y);
-                continue;
-            }
-            for (i, g) in row.iter().enumerate() {
-                let e = g[0];
-                let min = row_rect.min + vec2(i as f32 * (cell.x + gap.x), 10.0);
-                let cover = Rect::from_min_size(min, vec2(cover_w, cover_h));
-                let resp = ui.interact(
-                    cover.union(Rect::from_min_size(min, cell)),
-                    ui.scope_id().with(("book", &e.path)),
-                    Sense::click(),
-                );
-                let lift = if resp.hovered() { -4.0 } else { 0.0 };
-                let cover = cover.translate(vec2(0.0, lift));
-                let is_stack = stack_series && g.len() > 1;
-                if is_stack {
-                    let p = ui.painter();
-                    for k in (1..=2).rev() {
-                        let r = cover.translate(vec2(6.0 * k as f32, -6.0 * k as f32));
-                        p.rect_filled(
-                            r,
-                            CornerRadius::same(4),
-                            if k == 1 { l.panel2 } else { l.line },
-                        );
-                    }
-                }
-                paint_cover(ui, bg, cover, e, l);
-                let p = ui.painter();
-                let prog: Vec<Option<f32>> = g.iter().map(|e| status(store, e).0).collect();
-                let f = if is_stack {
-                    prog.iter().map(|p| p.unwrap_or(0.0)).sum::<f32>() / g.len() as f32
-                } else {
-                    prog[0].unwrap_or(0.0)
-                };
-                if is_stack {
-                    badge(
-                        p,
-                        cover.right_top() + vec2(-8.0, 8.0),
-                        tf("lib.volumes", &[&g.len().to_string()]),
-                        Color32::from_black_alpha(190),
-                        true,
-                    );
-                } else if prog[0].is_some_and(|p| p >= 0.995) {
-                    badge(
-                        p,
-                        cover.left_top() + vec2(8.0, 8.0),
-                        t("lib.done").to_string(),
-                        Color32::from_rgb(0x3A, 0xA5, 0x8A),
-                        false,
-                    );
-                }
-                progress_bar(
-                    p,
-                    Rect::from_min_size(pos2(min.x, min.y + cover_h + 8.0), vec2(cover_w, 3.0)),
-                    f,
-                    l,
-                );
-                let title = if is_stack {
-                    series_title(e)
-                } else {
-                    e.title.clone()
-                };
-                let galley = p.layout(title, FontId::proportional(13.0), l.ink, cover_w);
-                let clip =
-                    Rect::from_min_size(pos2(min.x, min.y + cover_h + 16.0), vec2(cover_w, 34.0));
-                p.with_clip_rect(clip).galley(clip.min, galley, l.ink);
-                if resp.hovered() {
-                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                }
-                let resp = resp.on_hover_text(e.path.display().to_string());
-                if resp.clicked() {
-                    if is_stack {
-                        self.series = Some(series_key(e));
-                    } else {
-                        action = Some(Action::Open(e.path.clone()));
-                    }
-                }
-            }
-            // wooden ledge under each row
-            let ledge = Rect::from_min_size(
-                pos2(row_rect.left(), row_rect.top() + 10.0 + cover_h + 4.0),
-                vec2(avail, 0.0),
-            );
-            let _ = ledge;
-            let shelf = Rect::from_min_max(
-                pos2(row_rect.left() - 6.0, row_rect.bottom() - 2.0),
-                pos2(row_rect.right() + 6.0, row_rect.bottom() + 6.0),
-            );
-            let p = ui.painter();
-            p.rect_filled(
-                shelf.translate(vec2(0.0, 3.0)),
-                CornerRadius::same(3),
-                Color32::from_black_alpha(50),
-            );
-            p.rect_filled(shelf, CornerRadius::same(3), l.shelf);
-            ui.add_space(gap.y);
-        }
-        action
+    if hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
+    resp
 }
 
-fn series_title(e: &Entry) -> String {
-    if e.series.is_empty() {
-        e.title.clone()
-    } else {
-        e.series.clone()
-    }
-}
-
-fn matches(store: &Store, e: &Entry, f: &Filter) -> bool {
-    match f {
-        Filter::All => true,
-        Filter::Reading => matches!(store.progress(&e.path), Some(p) if p < 0.995),
-        Filter::Finished => matches!(store.progress(&e.path), Some(p) if p >= 0.995),
-        Filter::Comics => e.kind == Kind::Comic,
-        Filter::Novels => e.kind == Kind::Novel,
-        Filter::Root(r) => e.path.starts_with(r),
-    }
-}
-
-fn nav_item(ui: &mut egui::Ui, label: &str, n: usize, on: bool, l: &Look) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
+/// A sidebar row: name cut with "…" (full name on hover), count on the right.
+/// `twisty`: Some(open) draws a fold triangle (folder tree).
+fn nav_item(
+    ui: &mut egui::Ui,
+    label: &str,
+    n: Option<usize>,
+    on: bool,
+    indent: f32,
+    twisty: Option<bool>,
+    l: &Look,
+) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
     let p = ui.painter();
     if on {
         p.rect_filled(rect, CornerRadius::same(8), l.panel2);
@@ -965,38 +2225,60 @@ fn nav_item(ui: &mut egui::Ui, label: &str, n: usize, on: bool, l: &Look) -> egu
     } else if resp.hovered() {
         p.rect_filled(rect, CornerRadius::same(8), l.panel2.gamma_multiply(0.6));
     }
-    p.text(
-        rect.left_center() + vec2(12.0, 0.0),
-        Align2::LEFT_CENTER,
-        label,
-        FontId::proportional(14.0),
+    let mut x = rect.left() + 10.0 + indent;
+    if let Some(open) = twisty {
+        p.text(
+            pos2(x + 5.0, rect.center().y),
+            Align2::CENTER_CENTER,
+            if open { "▾" } else { "▸" },
+            FontId::proportional(11.0),
+            l.dim,
+        );
+    }
+    if twisty.is_some() || indent > 0.0 {
+        x += 14.0;
+    }
+    let count = n.map(|n| n.to_string()).unwrap_or_default();
+    let count_w = if count.is_empty() {
+        0.0
+    } else {
+        8.0 + 7.0 * count.len() as f32
+    };
+    let w = (rect.right() - 10.0 - count_w - x).max(20.0);
+    let galley = text_rows(p, label.to_string(), 14.0, l.ink, w, 1);
+    let cut =
+        galley.rows.first().is_some_and(|r| r.ends_with_newline) || galley.size().x >= w - 1.0;
+    p.galley(
+        pos2(x, rect.center().y - galley.size().y / 2.0),
+        galley,
         l.ink,
     );
-    p.text(
-        rect.right_center() - vec2(10.0, 0.0),
-        Align2::RIGHT_CENTER,
-        n.to_string(),
-        FontId::proportional(12.0),
-        l.dim,
-    );
+    if !count.is_empty() {
+        p.text(
+            rect.right_center() - vec2(10.0, 0.0),
+            Align2::RIGHT_CENTER,
+            count,
+            FontId::proportional(12.0),
+            l.dim,
+        );
+    }
+    if cut {
+        return resp.on_hover_text(label);
+    }
     resp
-}
-
-fn section(ui: &mut egui::Ui, label: &str, l: &Look) {
-    ui.add_space(14.0);
-    ui.label(egui::RichText::new(label).size(11.0).color(l.dim));
-    ui.add_space(2.0);
 }
 
 fn heading(ui: &mut egui::Ui, title: &str, sub: &str, l: &Look) {
     ui.horizontal(|ui| {
         ui.label(egui::RichText::new(title).size(19.0).strong());
-        ui.label(egui::RichText::new(sub).size(13.0).color(l.dim));
+        if !sub.is_empty() {
+            ui.label(egui::RichText::new(sub).size(13.0).color(l.dim));
+        }
     });
     ui.add_space(10.0);
 }
 
-fn empty_state(ui: &mut egui::Ui, l: &Look, action: &mut Option<Action>) {
+fn empty_state(ui: &mut egui::Ui, l: &Look, out: &mut Vec<Action>) {
     ui.add_space(ui.available_height() * 0.25);
     ui.vertical_centered(|ui| {
         ui.label(
@@ -1023,7 +2305,7 @@ fn empty_state(ui: &mut egui::Ui, l: &Look, action: &mut Option<Action>) {
             )
             .clicked()
         {
-            *action = Some(Action::AddRoot);
+            out.push(Action::AddRoot);
         }
     });
 }
@@ -1039,6 +2321,3 @@ fn ago(secs: u64) -> String {
         _ => tf("lib.ago_day", &[&(d / 86_400).to_string()]),
     }
 }
-
-#[allow(dead_code)]
-fn _unused(_: Pos2) {}

@@ -38,6 +38,11 @@ pub trait PageSource: Send + Sync {
 /// Opens whatever the user pointed at. Returns the source and the page to start on
 /// (non-zero when a single image file inside a folder was opened).
 pub fn open(path: &Path) -> io::Result<(Box<dyn PageSource>, usize)> {
+    if !path.exists()
+        && let Some((archive, inner)) = split_archive_path(path)
+    {
+        return Ok((Box::new(ZipSource::open_volume(&archive, &inner, path)?), 0));
+    }
     if path.is_dir() {
         return Ok((Box::new(FolderSource::open(path)?), 0));
     }
@@ -58,6 +63,83 @@ pub fn open(path: &Path) -> io::Result<(Box<dyn PageSource>, usize)> {
         io::ErrorKind::Unsupported,
         crate::i18n::tf("err.unsupported", &[name]),
     ))
+}
+
+/// A volume folder inside an archive is addressed as "book.zip/01" (the archive path with
+/// the folder appended). Splits such a path into the archive and the folder inside it.
+/// Looks only at the names (no disk access); `None` for ordinary paths.
+pub fn split_archive_path(path: &Path) -> Option<(PathBuf, String)> {
+    let mut archive = path.parent();
+    while let Some(a) = archive {
+        let name = a.file_name()?.to_str()?;
+        if has_ext(name, ARCHIVE_EXTS) {
+            let inner = path
+                .strip_prefix(a)
+                .ok()?
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join("/");
+            return (!inner.is_empty()).then(|| (a.to_path_buf(), inner));
+        }
+        archive = a.parent();
+    }
+    None
+}
+
+/// The volume folders of an archive such as "센고쿠 2부 01~15完.zip" that holds folders
+/// 01 … 14, 15完, each a volume with its own cover. Reads only the list of names (no
+/// pages are unpacked). Empty when the archive is one book: pages at the top, or only
+/// one folder. A single folder wrapping everything ("Title/01/…") is looked through.
+pub fn archive_volumes(path: &Path) -> io::Result<Vec<String>> {
+    let archive =
+        zip::ZipArchive::new(BufReader::new(File::open(path)?)).map_err(io::Error::other)?;
+    let names: Vec<String> = (0..archive.len())
+        .filter_map(|i| archive.name_for_index(i)?.ok().map(|n| n.to_string()))
+        .filter(|n| {
+            let base = n.rsplit('/').next().unwrap_or(n);
+            !n.starts_with("__MACOSX") && !base.starts_with('.') && has_ext(base, IMAGE_EXTS)
+        })
+        .collect();
+    Ok(volume_folders(&names))
+}
+
+fn volume_folders(images: &[String]) -> Vec<String> {
+    let parts: Vec<Vec<&str>> = images
+        .iter()
+        .map(|n| n.split('/').filter(|s| !s.is_empty()).collect())
+        .collect();
+    if parts.is_empty() {
+        return Vec::new();
+    }
+    // look through wrapping folders that every page shares
+    let mut depth = 0;
+    loop {
+        let first = parts[0].get(depth);
+        let shared = first.is_some()
+            && parts
+                .iter()
+                .all(|p| p.len() > depth + 1 && p.get(depth) == first);
+        if !shared {
+            break;
+        }
+        depth += 1;
+    }
+    let mut dirs: Vec<String> = Vec::new();
+    for p in &parts {
+        if p.len() <= depth + 1 {
+            return Vec::new(); // a page at this level: one book
+        }
+        let d = p[..=depth].join("/");
+        if !dirs.contains(&d) {
+            dirs.push(d);
+        }
+    }
+    if dirs.len() < 2 {
+        return Vec::new();
+    }
+    natural_sort(&mut dirs);
+    dirs
 }
 
 // ---------------------------------------------------------------------------------------
@@ -117,6 +199,8 @@ type Archive = zip::ZipArchive<BufReader<File>>;
 
 pub struct ZipSource {
     path: PathBuf,
+    /// The book's identity: the archive, or "archive/folder" for a volume inside it.
+    id: PathBuf,
     /// Sorted page names and their index inside the archive.
     pages: Vec<(String, usize)>,
     /// `ZipArchive` needs `&mut` to read, so each worker thread checks one out of this
@@ -126,7 +210,21 @@ pub struct ZipSource {
 
 impl ZipSource {
     pub fn open(path: &Path) -> io::Result<Self> {
+        Self::open_inner(path, None, path)
+    }
+
+    /// Only the pages under `folder` (a volume folder inside the archive).
+    pub fn open_volume(path: &Path, folder: &str, id: &Path) -> io::Result<Self> {
+        let src = Self::open_inner(path, Some(folder), id)?;
+        if src.pages.is_empty() {
+            return Err(io::Error::new(io::ErrorKind::NotFound, folder.to_string()));
+        }
+        Ok(src)
+    }
+
+    fn open_inner(path: &Path, folder: Option<&str>, id: &Path) -> io::Result<Self> {
         let archive = Self::open_archive(path)?;
+        let prefix = folder.map(|f| format!("{}/", f.trim_end_matches('/')));
         let mut names: Vec<(String, usize)> = (0..archive.len())
             .filter_map(|i| {
                 let name = archive.name_for_index(i)?.ok()?.to_string();
@@ -134,13 +232,15 @@ impl ZipSource {
                 let ok = !name.ends_with('/')
                     && !name.starts_with("__MACOSX")
                     && !base.starts_with('.')
-                    && has_ext(base, IMAGE_EXTS);
+                    && has_ext(base, IMAGE_EXTS)
+                    && prefix.as_ref().is_none_or(|p| name.starts_with(p.as_str()));
                 ok.then_some((name, i))
             })
             .collect();
         names.sort_by(|a, b| natord::compare_ignore_case(&a.0, &b.0));
         Ok(Self {
             path: path.to_path_buf(),
+            id: id.to_path_buf(),
             pages: names,
             pool: Mutex::new(vec![archive]),
         })
@@ -164,9 +264,24 @@ impl ZipSource {
 
 impl PageSource for ZipSource {
     fn id(&self) -> &Path {
-        &self.path
+        &self.id
     }
     fn title(&self) -> String {
+        if self.id != self.path {
+            let archive = self
+                .path
+                .file_stem()
+                .map(|n| n.to_string_lossy().into_owned());
+            let folder = self
+                .id
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned());
+            return format!(
+                "{} · {}",
+                archive.unwrap_or_default(),
+                folder.unwrap_or_default()
+            );
+        }
         self.path
             .file_stem()
             .map(|n| n.to_string_lossy().into_owned())
@@ -211,6 +326,38 @@ mod tests {
     }
 
     #[test]
+    fn volume_folders_inside_archives() {
+        let v = |names: &[&str]| {
+            volume_folders(&names.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+        };
+        assert_eq!(
+            v(&[
+                "01/001.jpg",
+                "01/002.jpg",
+                "10/001.jpg",
+                "2/001.jpg",
+                "15完/a.jpg"
+            ]),
+            ["01", "2", "10", "15完"]
+        );
+        // one wrapping folder is looked through
+        assert_eq!(v(&["T/01/a.jpg", "T/02/a.jpg"]), ["T/01", "T/02"]);
+        // pages at the top or a single folder: one book
+        assert!(v(&["cover.jpg", "01/a.jpg", "02/a.jpg"]).is_empty());
+        assert!(v(&["c/1.jpg", "c/2.jpg"]).is_empty());
+        assert!(v(&["1.jpg"]).is_empty());
+    }
+
+    #[test]
+    fn archive_paths() {
+        let (a, f) = split_archive_path(Path::new("/m/Sengoku.zip/T/01")).unwrap();
+        assert_eq!(a, Path::new("/m/Sengoku.zip"));
+        assert_eq!(f, "T/01");
+        assert!(split_archive_path(Path::new("/m/Sengoku.zip")).is_none());
+        assert!(split_archive_path(Path::new("/m/a/b.txt")).is_none());
+    }
+
+    #[test]
     fn zip_filters_and_sorts() {
         let dir = std::env::temp_dir().join(format!("mrr-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -236,6 +383,11 @@ mod tests {
         assert_eq!(src.page_name(0), "c/2.png");
         assert_eq!(src.read(1).unwrap(), b"c/10.png");
         assert_eq!(src.read_head(1, 3).unwrap(), b"c/1");
+        let vol = path.join("c");
+        let (v, _) = open(&vol).unwrap();
+        assert_eq!(v.id(), vol.as_path());
+        assert_eq!(v.len(), 2);
+        assert!(open(&path.join("nope")).is_err());
         std::fs::remove_dir_all(&dir).ok();
     }
 }

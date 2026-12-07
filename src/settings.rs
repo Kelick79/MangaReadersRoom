@@ -43,6 +43,9 @@ pub struct BookState {
     /// The reader chose "this book only": layout and fit no longer follow the series.
     #[serde(default)]
     pub own_layout: bool,
+    /// Taken off the "continue reading" row; opening the book again puts it back.
+    #[serde(default)]
+    pub off_continue: bool,
 }
 
 /// `wide_ratio` that never treats a page as an already-joined spread.
@@ -235,6 +238,35 @@ impl Default for TextStyle {
     }
 }
 
+/// How the library sidebar was left: folded sections and opened folders.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct LibraryUi {
+    /// Section ids that are folded ("lists", "folders").
+    pub collapsed: Vec<String>,
+    /// Folders opened in the tree (library folders are open unless listed in `closed`).
+    pub open_folders: Vec<PathBuf>,
+    pub closed_roots: Vec<PathBuf>,
+}
+
+/// A remembered place in a book.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Bookmark {
+    pub book: PathBuf,
+    /// Comic page (first page of the spread).
+    #[serde(default)]
+    pub page: usize,
+    /// Text novels: byte offset of the first character on screen.
+    #[serde(default)]
+    pub text_offset: usize,
+    /// Text novels: the first words on screen, shown in the list.
+    #[serde(default)]
+    pub excerpt: String,
+    #[serde(default)]
+    pub note: String,
+    pub created: u64,
+}
+
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Store {
     /// Defaults applied to books opened for the first time.
@@ -260,6 +292,32 @@ pub struct Store {
     /// Keyed by `library::series_key`.
     #[serde(default)]
     pub series: HashMap<String, SeriesPrefs>,
+    /// Sub-folders of library folders that are not scanned.
+    #[serde(default)]
+    pub excluded: Vec<PathBuf>,
+    /// "보기 예약": books to read next, in the reader's order.
+    #[serde(default)]
+    pub queue: Vec<PathBuf>,
+    /// Series ratings (1 to 5), keyed by the stack's group.
+    #[serde(default)]
+    pub series_ratings: HashMap<String, u8>,
+    #[serde(default)]
+    pub bookmarks: Vec<Bookmark>,
+    /// What each archive holds: its volume folders, or nothing when it is one book.
+    #[serde(default)]
+    pub archives: HashMap<String, Vec<String>>,
+    /// The reader's own grouping ("이 시리즈에 합치기 / 시리즈에서 빼기"), by book path:
+    /// the stack's group and series name. Kept across rescans.
+    #[serde(default)]
+    pub series_overrides: HashMap<String, (String, String)>,
+    /// The reader's own volume order inside a series, by group.
+    #[serde(default)]
+    pub volume_order: HashMap<String, Vec<PathBuf>>,
+    #[serde(default)]
+    pub library_ui: LibraryUi,
+    /// Bumped on every change, so views can cache what they compute from the library.
+    #[serde(skip)]
+    pub rev: u64,
     #[serde(skip)]
     path: PathBuf,
 }
@@ -280,13 +338,107 @@ impl Store {
         for e in &mut s.entries {
             e.refresh();
         }
-        crate::library::regroup(&mut s.entries);
+        s.regroup();
         s
+    }
+
+    /// Group the library into stacks: folder names, then the reader's own merges.
+    pub fn regroup(&mut self) {
+        crate::library::regroup(&mut self.entries);
+        if !self.series_overrides.is_empty() {
+            for e in &mut self.entries {
+                if let Some((g, series)) = self.series_overrides.get(&Self::key(&e.path)) {
+                    e.group = g.clone();
+                    e.series = series.clone();
+                }
+            }
+        }
+        self.touch();
+    }
+
+    /// Note that the library changed (views recompute what they cached).
+    pub fn touch(&mut self) {
+        self.rev = self.rev.wrapping_add(1);
+    }
+
+    /// Put books into the stack `group` (named `series`), or with an empty group take
+    /// them out of whatever stack they were in.
+    pub fn set_series(&mut self, books: &[PathBuf], group: &str, series: &str) {
+        for b in books {
+            let Some(e) = self.entries.iter().find(|e| &e.path == b) else {
+                continue;
+            };
+            let (g, s) = if group.is_empty() {
+                (format!("one:{}", b.display()), e.title.clone())
+            } else {
+                (group.to_string(), series.to_string())
+            };
+            self.series_overrides.insert(Self::key(b), (g, s));
+        }
+        self.regroup();
+    }
+
+    /// The books of a stack in reading order: the reader's own order if set, else by
+    /// volume number and name. Books new to the stack follow the ordered ones.
+    pub fn volumes(&self, group: &str) -> Vec<&crate::library::Entry> {
+        let mut vols: Vec<&crate::library::Entry> =
+            self.entries.iter().filter(|e| e.group == group).collect();
+        // numbered volumes first; extras without a number ("일러스트", "외전") after them
+        vols.sort_by(|a, b| {
+            (a.volume.is_none(), a.volume)
+                .cmp(&(b.volume.is_none(), b.volume))
+                .then_with(|| natord::compare_ignore_case(&a.title, &b.title))
+        });
+        if let Some(order) = self.volume_order.get(group) {
+            let pos = |e: &crate::library::Entry| {
+                order
+                    .iter()
+                    .position(|p| p == &e.path)
+                    .unwrap_or(usize::MAX)
+            };
+            vols.sort_by_key(|e| pos(e)); // stable: unordered keep their volume order
+        }
+        vols
+    }
+
+    /// The next (`delta` = 1) or previous (-1) volume of a library book, in the stack's
+    /// reading order. `None` if the book is not in the library or has no neighbour.
+    pub fn neighbour(&self, book: &Path, delta: isize) -> Option<PathBuf> {
+        let e = self.entries.iter().find(|e| e.path == book)?;
+        let vols: Vec<&crate::library::Entry> = self
+            .volumes(&e.group)
+            .into_iter()
+            .filter(|v| v.kind == e.kind && !v.hidden)
+            .collect();
+        let i = vols.iter().position(|v| v.path == book)? as isize + delta;
+        (i >= 0).then(|| vols.get(i as usize).map(|v| v.path.clone()))?
+    }
+
+    /// Mark books read (finished) or unread. Unread forgets that they were opened, so
+    /// they show under "안 읽음"; the page they were on is kept.
+    pub fn mark_read(&mut self, books: &[PathBuf], read: bool) {
+        let now = now_secs();
+        for b in books {
+            let st = self.books.entry(Self::key(b)).or_insert_with(|| BookState {
+                layout: self.default_layout.clone(),
+                ..Default::default()
+            });
+            st.finished = read;
+            if read {
+                if st.last_opened == 0 {
+                    st.last_opened = now;
+                }
+            } else {
+                st.last_opened = 0;
+            }
+        }
+        self.touch();
     }
 
     /// Serialises now and writes on a background thread, so saving after every page
     /// turn never stalls the reader.
-    pub fn save(&self) {
+    pub fn save(&mut self) {
+        self.rev = self.rev.wrapping_add(1);
         static WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let Ok(bytes) = serde_json::to_vec(self) else {
             return;
@@ -374,6 +526,9 @@ impl Store {
     /// Reading progress 0..=1 of a book, if it was ever opened.
     pub fn progress(&self, book: &Path) -> Option<f32> {
         let b = self.books.get(&Self::key(book))?;
+        if b.last_opened == 0 && !b.finished {
+            return None;
+        }
         if b.finished {
             return Some(1.0);
         }

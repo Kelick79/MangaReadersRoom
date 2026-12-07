@@ -92,7 +92,7 @@ pub fn compact(s: &str) -> String {
         .collect()
 }
 
-fn tidy(s: &str) -> String {
+pub fn tidy(s: &str) -> String {
     s.split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
@@ -320,7 +320,7 @@ pub fn number_after_series(title: &str, series: &str) -> Option<u32> {
         if is_digit(chars[i])
             && (i == 0
                 || !chars[i - 1].is_alphanumeric()
-                || is_digit(chars[i - 1]) == false && !chars[i - 1].is_alphabetic())
+                || !is_digit(chars[i - 1]) && !chars[i - 1].is_alphabetic())
         {
             let mut j = i;
             while j < chars.len() && is_digit(chars[j]) {

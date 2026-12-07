@@ -29,6 +29,12 @@ pub struct Entry {
     /// Which stack the book belongs to (see [`identify`]). Recomputed on load.
     #[serde(default)]
     pub group: String,
+    /// Hidden from every shelf but "숨긴 책"; a rescan does not bring it back.
+    #[serde(default)]
+    pub hidden: bool,
+    /// The reader's own rating, 1 to 5 stars; 0 = not rated.
+    #[serde(default)]
+    pub rating: u8,
 }
 
 impl Entry {
@@ -42,6 +48,8 @@ impl Entry {
             volume: id.volume,
             added,
             group: id.group,
+            hidden: false,
+            rating: 0,
         }
     }
 
@@ -75,6 +83,9 @@ pub struct Identity {
 /// ("1~6권+일러스트", "pdf") are looked through when deciding which shelf a stack sits on,
 /// so the same series split over sub-folders still forms one stack.
 pub fn identify(path: &Path) -> Identity {
+    if let Some((archive, _)) = source::split_archive_path(path) {
+        return identify_archive_volume(path, &archive);
+    }
     let stem = display_title(path);
     let (mut series, mut volume) = naming::split(&stem);
     let mut title = stem.clone();
@@ -177,6 +188,75 @@ pub fn identify(path: &Path) -> Identity {
     }
 }
 
+/// A volume folder inside an archive ("센고쿠 2부 01~15完.zip/15完"): the archive is the
+/// series and its own stack (parts in one folder do not mix), the folder is the volume.
+fn identify_archive_volume(path: &Path, archive: &Path) -> Identity {
+    let name = display_title(archive);
+    let series = naming::tidy(&naming::strip_brackets(&name));
+    // drop a trailing range such as "01~15完", but keep "2부 천정기"
+    let series = match series.rfind(|c: char| c.is_whitespace()) {
+        Some(i)
+            if series[i..].chars().any(|c| c.is_ascii_digit())
+                && naming::split(&series[i..]).0.is_empty() =>
+        {
+            series[..i].trim().to_string()
+        }
+        _ => series,
+    };
+    let folder = display_title(path);
+    let volume = naming::leading_number(&folder)
+        .map(|(n, _)| n)
+        .or_else(|| naming::split(&folder).1);
+    Identity {
+        title: format!("{series} {folder}"),
+        series,
+        volume,
+        group: format!("zip:{}", archive.to_string_lossy().to_lowercase()),
+    }
+}
+
+/// Whether a book is still on disk (for a volume inside an archive: the archive).
+pub fn book_exists(path: &Path) -> bool {
+    path.exists() || source::split_archive_path(path).is_some_and(|(archive, _)| archive.is_file())
+}
+
+/// Replace archives that hold volume folders with one book per volume. `probed` caches
+/// what each archive holds (empty = one book), so only new archives are opened.
+/// Returns the archives probed this time.
+pub fn expand_archives(
+    found: &mut Vec<(PathBuf, Kind)>,
+    probed: &HashMap<String, Vec<String>>,
+) -> HashMap<String, Vec<String>> {
+    let mut fresh = HashMap::new();
+    let mut out = Vec::with_capacity(found.len());
+    for (p, k) in found.drain(..) {
+        let is_archive = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| source::has_ext(n, ARCHIVE_EXTS));
+        if !is_archive {
+            out.push((p, k));
+            continue;
+        }
+        let key = p.to_string_lossy().into_owned();
+        let vols = match probed.get(&key) {
+            Some(v) => v.clone(),
+            None => {
+                let v = source::archive_volumes(&p).unwrap_or_default();
+                fresh.insert(key, v.clone());
+                v
+            }
+        };
+        if vols.is_empty() {
+            out.push((p, k));
+        } else {
+            out.extend(vols.iter().map(|f| (p.join(f), Kind::Comic)));
+        }
+    }
+    *found = out;
+    fresh
+}
+
 /// Second pass over a whole library: in a folder named after a series, books whose own
 /// names did not say so ("외전 …", "나친적 5권", "미사카ss") join that series' stack.
 /// Folders named after nothing in them (collections, "기타") are left alone.
@@ -189,6 +269,9 @@ pub fn regroup(entries: &mut [Entry]) {
     }
     for (dir, idx) in by_dir {
         if idx.len() < 2 {
+            continue;
+        }
+        if entries[idx[0]].group.starts_with("zip:") {
             continue;
         }
         let fs = dir
@@ -625,5 +708,18 @@ mod tests {
         found.sort();
         assert_eq!(found, ["a.cbz:Comic", "ch1:Comic", "n.txt:Novel"]);
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn volumes_inside_an_archive() {
+        let a = Path::new("/c/센고쿠 1~4부/센고쿠 2부 천정기[미야시타 히데키] 01~15完.zip");
+        let id = identify(&a.join("15完"));
+        assert_eq!(id.series, "센고쿠 2부 천정기");
+        assert_eq!(id.volume, Some(15));
+        assert!(id.group.starts_with("zip:"));
+        let other = identify(&Path::new("/c/센고쿠 1~4부/센고쿠 3부 01~10.zip").join("01"));
+        assert_ne!(id.group, other.group);
+        let nested = identify(&a.join("센고쿠/03"));
+        assert_eq!((nested.volume, nested.group), (Some(3), id.group));
     }
 }

@@ -16,6 +16,9 @@ use manga_readers_room::source::{self, PageSource};
 
 use crate::gpu::{self, Filters, PageRenderer};
 use crate::library_view::{self, Background, LibraryView};
+
+#[path = "library_actions.rs"]
+mod library_actions;
 use crate::settings_view::{self, SettingsUi};
 use crate::text_view::{self, TextBook};
 use crate::ui_kit;
@@ -87,6 +90,10 @@ pub struct App {
     view_rect: Rect,
     last_turn: Instant,
     toast: Option<(String, Instant)>,
+    /// Library notice at the bottom (hidden books, added folders) with an optional button.
+    notice: Option<library_actions::Notice>,
+    /// Open the next book at this place (bookmark): comic page, text offset.
+    jump: Option<(usize, usize)>,
     /// Shown "last page" and found the next volume: the next "next" opens it.
     next_armed: Option<(PathBuf, Instant)>,
     settings: SettingsUi,
@@ -113,7 +120,7 @@ impl App {
         let store = Store::load();
         let mut bg = Background::new(&cc.egui_ctx);
         if !store.roots.is_empty() {
-            bg.rescan(&cc.egui_ctx, store.roots.clone());
+            bg.rescan(&cc.egui_ctx, &store);
         }
         i18n::set_language(store.language.as_deref());
         // On a software rasterizer (VM, remote desktop without GPU) the 8x8-tap shader is
@@ -152,6 +159,8 @@ impl App {
             view_rect: Rect::from_min_size(egui::Pos2::ZERO, Vec2::splat(800.0)),
             last_turn: Instant::now(),
             toast: None,
+            notice: None,
+            jump: None,
             next_armed: None,
             settings: SettingsUi::default(),
             show_help: false,
@@ -168,7 +177,12 @@ impl App {
     }
 
     fn open(&mut self, path: &Path) {
+        // an archive of volume folders opens at the volume being read, else the first
+        let volume = self.archive_volume(path);
+        let path = volume.as_deref().unwrap_or(path);
         self.save_book();
+        // reading a book takes it off "보기 예약"
+        self.store.queue.retain(|q| q != path);
         self.next_armed = None;
         self.toast = None;
         let is_text = path
@@ -176,6 +190,7 @@ impl App {
             .and_then(|n| n.to_str())
             .is_some_and(|n| source::has_ext(n, &["txt"]));
         let from_start = self.store.view.resume == Resume::FromStart;
+        let jump = self.jump.take();
         if is_text {
             let saved = self
                 .store
@@ -184,6 +199,7 @@ impl App {
                 .map(|b| b.text_offset)
                 .filter(|_| !from_start)
                 .unwrap_or(0);
+            let saved = jump.map(|j| j.1).unwrap_or(saved);
             match TextBook::open(path, saved) {
                 Ok(t) => {
                     self.store.remember(&t.path, Kind::Novel);
@@ -205,7 +221,9 @@ impl App {
                 let key = Store::key(src.id());
                 let saved_page = self.store.books.get(&key).map(|b| b.page);
                 let (opts, fit, pref) = self.store.resolve_view(src.id());
-                let page = if start > 0 {
+                let page = if let Some((p, _)) = jump {
+                    p.min(src.len() - 1)
+                } else if start > 0 {
                     start
                 } else if from_start {
                     0
@@ -268,6 +286,7 @@ impl App {
                     finished: b.layout.spread_of(b.page) + 1 >= b.layout.spreads.len(),
                     fit: own.then_some(b.fit),
                     own_layout: own,
+                    off_continue: false,
                 },
             );
         }
@@ -277,6 +296,7 @@ impl App {
             e.page_count = t.doc.total_len();
             e.finished = t.at_end();
             e.last_opened = now;
+            e.off_continue = false;
         }
         self.store.high_quality = self.filters.high_quality;
         self.store.sharpen = self.filters.sharpen;
@@ -454,7 +474,7 @@ impl App {
     fn past_last_page(&mut self) {
         let Some(b) = &self.book else { return };
         let path = b.src.id().to_path_buf();
-        let next = || library::neighbour_on_disk(&path, 1);
+        let next = || self.neighbour(&path, 1);
         match self.store.view.next_volume {
             NextVolume::Never => self.show_toast(t("toast.last_page").to_string()),
             NextVolume::Immediate => match next() {
@@ -471,7 +491,7 @@ impl App {
                     }
                     None => match next() {
                         Some(p) => {
-                            let title = library::display_title(&p);
+                            let title = self.book_title(&p);
                             self.show_toast(tf("toast.next", &[&title]));
                             self.next_armed = Some((p, Instant::now()));
                         }
@@ -482,9 +502,130 @@ impl App {
         }
     }
 
+    fn archive_volume(&mut self, path: &Path) -> Option<PathBuf> {
+        let name = path.file_name()?.to_str()?;
+        if !source::has_ext(name, source::ARCHIVE_EXTS) || !path.is_file() {
+            return None;
+        }
+        let key = Store::key(path);
+        let vols = match self.store.archives.get(&key) {
+            Some(v) => v.clone(),
+            None => {
+                let v = source::archive_volumes(path).unwrap_or_default();
+                self.store.archives.insert(key, v.clone());
+                v
+            }
+        };
+        let paths: Vec<PathBuf> = vols.iter().map(|f| path.join(f)).collect();
+        // every volume joins the library, so "next volume" finds them
+        for p in &paths {
+            self.store.remember(p, Kind::Comic);
+        }
+        if !paths.is_empty() {
+            self.store.entries.retain(|e| e.path != path);
+            self.store.touch();
+        }
+        let last = |p: &PathBuf| {
+            self.store
+                .books
+                .get(&Store::key(p))
+                .map(|b| b.last_opened)
+                .unwrap_or(0)
+        };
+        let best = paths.iter().max_by_key(|p| last(p)).filter(|p| last(p) > 0);
+        best.or(paths.first()).cloned()
+    }
+
+    /// The bookmark on the page (spread) or text screen now showing, if any.
+    fn bookmark_here(&self) -> Option<usize> {
+        if let Some(b) = &self.book {
+            let id = b.src.id();
+            let sp = b.layout.spreads.get(b.layout.spread_of(b.page))?;
+            let pages = [Some(sp.first), sp.second];
+            return self
+                .store
+                .bookmarks
+                .iter()
+                .position(|m| m.book == id && pages.contains(&Some(m.page)));
+        }
+        let t = self.text.as_ref()?;
+        let here = t.offset();
+        // the same screen: within a few hundred characters of where it was set
+        self.store
+            .bookmarks
+            .iter()
+            .position(|m| m.book == t.path && m.text_offset.abs_diff(here) < 300)
+    }
+
+    fn toggle_bookmark(&mut self) {
+        if let Some(i) = self.bookmark_here() {
+            self.store.bookmarks.remove(i);
+            self.show_toast(t("bm.removed").to_string());
+        } else if let Some(b) = &self.book {
+            let sp = b.layout.spreads[b.layout.spread_of(b.page)];
+            let page = sp.second.map(|s| s.min(sp.first)).unwrap_or(sp.first);
+            self.store
+                .bookmarks
+                .push(manga_readers_room::settings::Bookmark {
+                    book: b.src.id().to_path_buf(),
+                    page,
+                    created: manga_readers_room::settings::now_secs(),
+                    ..Default::default()
+                });
+            self.show_toast(tf("bm.added", &[&(page + 1).to_string()]));
+        } else if let Some(tb) = &self.text {
+            let para = tb.pos.0;
+            let excerpt: String = tb
+                .doc
+                .paras
+                .iter()
+                .skip(para)
+                .find(|p| !p.trim().is_empty())
+                .map(|p| p.trim().chars().take(80).collect())
+                .unwrap_or_default();
+            self.store
+                .bookmarks
+                .push(manga_readers_room::settings::Bookmark {
+                    book: tb.path.clone(),
+                    text_offset: tb.offset(),
+                    excerpt,
+                    created: manga_readers_room::settings::now_secs(),
+                    ..Default::default()
+                });
+            self.show_toast(tf(
+                "bm.added_text",
+                &[&format!("{:.0}", tb.progress() * 100.0)],
+            ));
+        } else {
+            return;
+        }
+        self.store.touch();
+        self.dirty = true;
+    }
+
+    /// The next or previous volume: in the library's stack (the reader's own order and
+    /// merges), else among the files beside the book.
+    fn neighbour(&self, path: &Path, delta: isize) -> Option<PathBuf> {
+        if self.store.entries.iter().any(|e| e.path == path) {
+            self.store.neighbour(path, delta)
+        } else {
+            library::neighbour_on_disk(path, delta)
+        }
+    }
+
+    fn book_title(&self, path: &Path) -> String {
+        self.store
+            .entries
+            .iter()
+            .find(|e| e.path == path)
+            .map(|e| e.title.clone())
+            .unwrap_or_else(|| library::display_title(path))
+    }
+
     fn open_neighbour(&mut self, delta: isize) {
         let Some(b) = &self.book else { return };
-        match library::neighbour_on_disk(b.src.id(), delta) {
+        let id = b.src.id().to_path_buf();
+        match self.neighbour(&id, delta) {
             Some(p) => self.open(&p),
             None => self.show_toast(
                 t(if delta > 0 {
@@ -604,6 +745,7 @@ impl App {
                         Key::R => actions.push(Action::ToggleRtl),
                         Key::C | Key::S => actions.push(Action::SwapPairs),
                         Key::Q => actions.push(Action::ToggleQuality),
+                        Key::B => actions.push(Action::Bookmark),
                         Key::Tab => actions.push(Action::ToggleUi),
                         Key::F | Key::F11 => actions.push(Action::Fullscreen),
                         Key::Enter if modifiers.alt => actions.push(Action::Fullscreen),
@@ -627,7 +769,7 @@ impl App {
                 }
             }
             for f in &i.raw.dropped_files {
-                actions.push(Action::Open(f.path().to_path_buf()));
+                actions.push(Action::Dropped(f.path().to_path_buf()));
             }
         });
         let notches = wheel.trunc();
@@ -770,7 +912,8 @@ impl App {
                     self.open(&p);
                 }
             }
-            Action::Open(p) => self.open(&p),
+            Action::Dropped(p) => self.dropped(ctx, &p),
+            Action::Bookmark => self.toggle_bookmark(),
         }
     }
 
@@ -815,6 +958,7 @@ impl App {
                         Key::Home => actions.push(Action::First),
                         Key::End => actions.push(Action::Last),
                         Key::T => toc = true,
+                        Key::B => actions.push(Action::Bookmark),
                         Key::Tab => actions.push(Action::ToggleUi),
                         Key::F | Key::F11 => actions.push(Action::Fullscreen),
                         Key::Escape if !popup_open => actions.push(Action::ExitFullscreen),
@@ -825,7 +969,7 @@ impl App {
                 }
             }
             for f in &i.raw.dropped_files {
-                actions.push(Action::Open(f.path().to_path_buf()));
+                actions.push(Action::Dropped(f.path().to_path_buf()));
             }
         });
         let notches = wheel.trunc();
@@ -872,6 +1016,7 @@ impl App {
         };
         let before = self.store.text_style.clone();
         let mut toc = false;
+        let marked = self.bookmark_here().is_some();
         let font_name = self.font_name.clone();
         // both the centre and the right zone edit the style
         let style = std::cell::RefCell::new(self.store.text_style.clone());
@@ -943,6 +1088,12 @@ impl App {
                 }
                 if ui_kit::icon_button(ui, "⚙", t("set.title")).clicked() {
                     a3 = Some(Action::Settings);
+                }
+                let tip = if marked { t("bm.remove") } else { t("bm.add") };
+                if ui_kit::icon_button(ui, if marked { "🔖✔" } else { "🔖" }, &format!("{tip} (B)"))
+                    .clicked()
+                {
+                    a3 = Some(Action::Bookmark);
                 }
                 ui.menu_button(t("txt.layout"), |ui| {
                     let st = &mut *style.borrow_mut();
@@ -1076,6 +1227,7 @@ impl App {
             Some(s) => format!("{}–{}", spread.first.min(s) + 1, spread.first.max(s) + 1),
             None => (spread.first + 1).to_string(),
         };
+        let marked = self.bookmark_here().is_some();
         ui_kit::three_zones(
             ui,
             |ui| {
@@ -1121,6 +1273,12 @@ impl App {
                 }
                 if ui_kit::icon_button(ui, "⚙", t("set.title")).clicked() {
                     a3 = Some(Action::Settings);
+                }
+                let tip = if marked { t("bm.remove") } else { t("bm.add") };
+                if ui_kit::icon_button(ui, if marked { "🔖✔" } else { "🔖" }, &format!("{tip} (B)"))
+                    .clicked()
+                {
+                    a3 = Some(Action::Bookmark);
                 }
                 ui.menu_button(t("view.menu"), |ui| {
                     if let Some(a) = self.view_menu(ui, false) {
@@ -1566,59 +1724,6 @@ impl App {
         }
     }
 
-    fn library(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx().clone();
-        let dark = ctx.theme() == egui::Theme::Dark;
-        if let Some(err) = self.error.clone() {
-            let l = library_view::look(dark);
-            egui::Panel::bottom("lib-error")
-                .frame(egui::Frame::NONE.fill(l.panel).inner_margin(10))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.colored_label(l.accent, &err);
-                        if ui.small_button("✕").clicked() {
-                            self.error = None;
-                        }
-                    });
-                });
-        }
-        let action = egui::CentralPanel::default()
-            .frame(egui::Frame::NONE)
-            .show(ui, |ui| self.lib.ui(ui, &self.store, &mut self.bg, dark))
-            .inner;
-        let Some(action) = action else { return };
-        match action {
-            library_view::Action::Open(p) => self.open(&p),
-            library_view::Action::OpenFile => self.act(&ctx, Action::OpenFile),
-            library_view::Action::AddRoot => {
-                if let Some(p) = rfd::FileDialog::new().pick_folder()
-                    && !self.store.roots.contains(&p)
-                {
-                    self.store.roots.push(p);
-                    self.bg.rescan(&ctx, self.store.roots.clone());
-                    self.dirty = true;
-                }
-            }
-            library_view::Action::RemoveRoot(r) => {
-                self.store.roots.retain(|x| x != &r);
-                // Books under that folder leave the shelf; their reading state is kept.
-                self.store.entries.retain(|e| !e.path.starts_with(&r));
-                self.dirty = true;
-            }
-            library_view::Action::Rescan => self.bg.rescan(&ctx, self.store.roots.clone()),
-            library_view::Action::Theme(th) => {
-                self.store.ui_theme = th;
-                self.dirty = true;
-            }
-            library_view::Action::Settings => self.settings.open = !self.settings.open,
-            library_view::Action::Language(l) => {
-                i18n::set_language(l.as_deref());
-                self.store.language = l;
-                self.dirty = true;
-            }
-        }
-    }
-
     fn handle_library_input(&mut self, ctx: &egui::Context) {
         let mut actions = Vec::new();
         let popup_open = egui::Popup::is_any_open(ctx);
@@ -1641,7 +1746,7 @@ impl App {
                 }
             }
             for f in &i.raw.dropped_files {
-                actions.push(Action::Open(f.path().to_path_buf()));
+                actions.push(Action::Dropped(f.path().to_path_buf()));
             }
         });
         for a in actions {
@@ -1679,7 +1784,7 @@ impl App {
                         && !self.store.roots.contains(&p)
                     {
                         self.store.roots.push(p);
-                        self.bg.rescan(ctx, self.store.roots.clone());
+                        self.bg.rescan(ctx, &self.store);
                         self.dirty = true;
                     }
                 }
@@ -1776,8 +1881,11 @@ enum Action {
     ExitFullscreen,
     OpenFile,
     OpenFolder,
-    Open(PathBuf),
+    /// A file or folder dropped on the window.
+    Dropped(PathBuf),
     Library,
+    /// Add or remove a bookmark at the current page (B).
+    Bookmark,
 }
 
 impl eframe::App for App {
