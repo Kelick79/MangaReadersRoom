@@ -12,6 +12,20 @@ version adds features and a patch version polishes them.
 Planned next: book information (titles, authors, genres) from public
 sources with optional AI help, automatic two-page pairing suggestions.
 
+## [0.3.2] - 2026-12-07
+
+The novel font is really in the box.
+
+### Fixed
+- **RIDIBatang ships with the download again.** RIDI's site refuses GitHub's
+  build servers, so 0.3.1 fell back to the system serif for novels. The build
+  now also fetches the identical file (same SHA-256 checksum) from a public
+  mirror, so the installer and portable zip include it.
+
+### Added
+- **A feature tour page** with screenshots (`docs/index.html`), for anyone
+  who has never seen the app.
+
 ## [0.3.1] - 2026-12-07
 
 Books are only ever hidden.
