@@ -11,7 +11,7 @@ from svgelements import SVG, Path, Shape, Move, Close
 ICONS = {
     "ALL": "library-big", "READING": "book-open", "UNREAD": "book", "FINISHED": "book-check",
     "TIDY": "brush-cleaning", "HIDDEN": "eye-off", "QUEUE": "list-ordered", "BOOKMARK": "bookmark",
-    "RECENT": "clock", "NEW_VOLUMES": "sparkles", "FOLDER": "folder", "FOLDER_OPEN": "folder-open",
+    "RECENT": "clock", "NEW_VOLUMES": "sparkles", "REVIEW": "circle-help", "FOLDER": "folder", "FOLDER_OPEN": "folder-open",
 "CHEVRON_RIGHT": "chevron-right", "CHEVRON_DOWN": "chevron-down",
     "PLUS": "plus", "SEARCH": "search",
     "REFRESH": "refresh-cw", "SETTINGS": "settings",

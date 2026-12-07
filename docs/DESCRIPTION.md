@@ -8,7 +8,7 @@ release adds or changes something a reader would notice.
   internal id: exe, data folder, repository, Store identity)
 - **Publisher / author:** Kelick - Directed by Human
 - **Category (Store):** Books & reference
-- **Last updated for:** v0.3.6
+- **Last updated for:** v0.4.0
 
 ## Tagline (max 80 characters)
 
@@ -57,6 +57,13 @@ and hide what you don't want to see. Books without a cover picture get a
 cloth-bound cover with the title in gilt serif type. Smooth with thousands of books. Follows
 Windows light and dark mode.
 
+**It knows your books.** Turn on book information and each series gets
+its genres, tags, authors and status from AniList, MangaUpdates and Open
+Library, with no account or key. Filter the shelf by genre or tag. Unsure
+matches wait for you instead of being guessed, and if you have the Claude
+or Codex command-line tool, it can settle them by choosing among real
+results. Only series names leave your PC.
+
 **PDF scans without the blur.** Scanned manga PDFs show the pictures stored
 in the file exactly as they are, with no re-rendering, so pages are sharp
 and appear instantly. Other PDFs are drawn by pdfium, the engine in Chrome.
@@ -83,6 +90,8 @@ Traditional Chinese, Spanish, Brazilian Portuguese, French, German, Russian.
 - Bookshelf library with covers, series and continue reading
 - Read-next list, star ratings, bookmarks and hidden books
 - Series recognised from folders, even for files named only "003"
+- Genres, tags, authors and status from AniList, MangaUpdates and Open Library
+- Optional AI help through your own Claude or Codex CLI
 - Follows Windows light and dark mode
 - 10 interface languages
 - No extra runtimes, never steals default apps, clean uninstall
@@ -93,8 +102,12 @@ manga, comic reader, cbz, pdf, novel, right-to-left, image viewer
 
 ## What not to claim yet
 
-RAR/CBR/7z, EPUB, a reading history view and book information (authors,
-genres) are planned, not shipped.
+RAR/CBR/7z, EPUB and a reading history view are planned, not shipped.
+Book information depends on what AniList, MangaUpdates and Open Library
+know: series missing there stay without tags. The AI option needs the user's
+own Claude Code or Codex CLI and account; the app ships no AI and no key.
+Do not claim the AI "identifies" or "tags" books: it only picks among
+database results.
 PDF text is shown as rendered pages; it does not reflow like a TXT novel.
 Translations other than English and Korean have not been reviewed by
 native speakers.

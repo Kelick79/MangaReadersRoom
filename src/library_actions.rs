@@ -140,6 +140,7 @@ impl App {
                 self.open(&p);
             }
             A::OpenFile => self.act(ctx, super::Action::OpenFile),
+            A::Meta(m) => self.meta_action(ctx, m),
             A::AddRoot => {
                 if let Some(p) = rfd::FileDialog::new().pick_folder() {
                     self.add_root(ctx, p, true);

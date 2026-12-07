@@ -9,8 +9,45 @@ version adds features and a patch version polishes them.
 
 ## [Unreleased]
 
-Planned next: book information (titles, authors, genres) from public
-sources with optional AI help, automatic two-page pairing suggestions.
+Planned next: automatic two-page pairing suggestions, reading history.
+
+## [0.4.0] - 2026-12-07
+
+Your series learn what they are.
+
+### Added
+- **Book information.** Turn it on once (a card in the library offers it,
+  off by default) and each series gets its genres, tags, authors, status,
+  original title and country from **AniList**, **MangaUpdates** and
+  **Open Library**. No account or API key is needed. Only the series name
+  is sent, never your files, paths or pages.
+- **Genre and tag filters.** The sidebar lists the tags found in your
+  library with counts; they combine with every shelf and with search, which
+  now also matches original titles and authors. Tags can be edited by hand.
+- **"Needs a look" shelf.** A series the app is not sure about is never
+  guessed: it waits here, and one click picks the right candidate, searches
+  under another name, or marks it "not in any database".
+- **Optional AI help through a CLI you already have.** If the Claude Code
+  or Codex CLI is installed, the app can ask it to choose between unsure
+  candidates or suggest a better search name. The AI only picks among
+  results the databases returned; it never writes facts itself. It uses the
+  cheapest model by default (Claude "haiku", Codex "gpt-6-luna"), with a
+  daily call limit, and both are changeable. A new **AI book info** tab sits
+  near the top of Settings, with a connection test; the ✨ button on a
+  series opens it. If neither tool is installed, the tab links to their
+  official install pages and a "Check again" button finds them afterwards.
+- **Reading direction from the country of origin.** A Japanese series opens
+  right-to-left and a Korean, Chinese or Western one left-to-right, unless
+  you already chose a direction for it. Can be turned off.
+
+### How it behaves
+- Lookups run in the background after a scan settles and pause while you
+  read. The app never waits for them.
+- When the network or the AI fails, the library footer says so quietly and
+  the app tries again later. There are no error pop-ups.
+- Results are kept in `data/metadata.json`, so they work offline and are
+  not fetched twice. "Find info again" on a series, or "Clear" in Settings,
+  starts over. Your own edits are never overwritten.
 
 ## [0.3.6] - 2026-12-07
 

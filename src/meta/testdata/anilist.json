@@ -1,0 +1,15 @@
+{"data":{"Page":{"media":[
+{"id":53390,"title":{"romaji":"Shingeki no Kyojin","english":"Attack on Titan","native":"進撃の巨人"},
+ "synonyms":["SnK","진격의 거인"],"format":"MANGA","status":"FINISHED","countryOfOrigin":"JP",
+ "startDate":{"year":2009},"genres":["Action","Drama","Fantasy","Mystery"],
+ "tags":[{"name":"Military","rank":91,"isMediaSpoiler":false,"isGeneralSpoiler":false},
+         {"name":"Twins","rank":40,"isMediaSpoiler":true,"isGeneralSpoiler":false},
+         {"name":"Shounen","rank":88,"isMediaSpoiler":false,"isGeneralSpoiler":false}],
+ "averageScore":84,"siteUrl":"https://anilist.co/manga/53390",
+ "staff":{"edges":[{"role":"Story & Art","node":{"name":{"full":"Hajime Isayama"}}},
+                   {"role":"Translator (English)","node":{"name":{"full":"Sheldon Drzka"}}}]}},
+{"id":86635,"title":{"romaji":"Shingeki no Kyojin: Before the Fall","english":null,"native":"進撃の巨人 Before the fall"},
+ "synonyms":[],"format":"NOVEL","status":"FINISHED","countryOfOrigin":"JP","startDate":{"year":2011},
+ "genres":["Action"],"tags":[],"averageScore":null,"siteUrl":"https://anilist.co/manga/86635",
+ "staff":{"edges":[]}}
+]}}}

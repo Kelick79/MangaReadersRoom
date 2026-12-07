@@ -19,6 +19,8 @@ use crate::library_view::{self, Background, LibraryView};
 
 #[path = "library_actions.rs"]
 mod library_actions;
+#[path = "meta_glue.rs"]
+mod meta_glue;
 use crate::settings_view::{self, SettingsUi};
 use crate::text_view::{self, TextBook};
 use crate::ui_kit;
@@ -106,6 +108,8 @@ pub struct App {
     settings: SettingsUi,
     show_help: bool,
     pointer_moved: Instant,
+    /// Book information lookups (AI Smart 도서 정보).
+    meta: meta_glue::MetaRun,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -173,7 +177,9 @@ impl App {
             settings: SettingsUi::default(),
             show_help: false,
             pointer_moved: Instant::now(),
+            meta: Default::default(),
         };
+        app.meta_start(&cc.egui_ctx);
         if let Some(p) = initial {
             if p.is_dir() {
                 // same rule as dropping a folder: a series folder goes to the library
@@ -1958,6 +1964,7 @@ impl App {
                     let cmd = "xdg-open";
                     let _ = std::process::Command::new(cmd).arg(&dir).spawn();
                 }
+                r => self.meta_request(ctx, &r),
             }
         }
     }
@@ -2072,6 +2079,7 @@ impl eframe::App for App {
         if self.bg.pump(&ctx, &mut self.store) {
             self.dirty = true;
         }
+        self.meta_tick(&ctx);
 
         if self.view == View::Library {
             self.library(ui);
@@ -2100,6 +2108,7 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self) {
+        self.meta_exit();
         self.sync_book_state();
         self.store.save_now();
     }

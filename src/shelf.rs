@@ -25,6 +25,8 @@ pub enum Shelf {
     NewVolumes,
     /// Books that need a hand: not stacked, the same volume twice, missing volumes.
     Tidy,
+    /// Series whose book information lookup was unsure ("확인 필요").
+    Review,
     /// Books under a folder (a library folder or any folder inside one).
     Folder(PathBuf),
 }
@@ -57,6 +59,8 @@ pub struct Query {
     pub min_rating: u8,
     /// The stack being browsed (drilled into), by group.
     pub series: Option<String>,
+    /// Genre/tag filter (canonical ids); a series must have all of them.
+    pub tags: Vec<String>,
 }
 
 impl Default for Query {
@@ -68,6 +72,7 @@ impl Default for Query {
             search: String::new(),
             min_rating: 0,
             series: None,
+            tags: Vec::new(),
         }
     }
 }
@@ -130,6 +135,8 @@ pub struct Index {
     pub folders: Vec<FolderNode>,
     pub tidy: Vec<Item>,
     pub new_volumes: HashSet<usize>,
+    /// Books per genre/tag (canonical id), in the tag list's order; only tags in use.
+    pub tags: Vec<(String, usize)>,
 }
 
 const RECENT_SECS: u64 = 14 * 86_400;
@@ -177,6 +184,7 @@ impl Index {
         }
         idx.tidy = tidy(store, &by_group);
         let queue: HashSet<&Path> = store.queue.iter().map(PathBuf::as_path).collect();
+        let mut tag_n: HashMap<&str, usize> = HashMap::new();
         let mut c = |s: Shelf| *idx.counts.entry(s).or_default() += 1;
         for (i, e) in store.entries.iter().enumerate() {
             if e.hidden {
@@ -198,7 +206,19 @@ impl Index {
             if recent(now, first, e.added) {
                 c(Shelf::Recent);
             }
+            if let Some(m) = store.meta.get(&e.group) {
+                if m.state == crate::meta::State::Review {
+                    c(Shelf::Review);
+                }
+                for t in &m.tags {
+                    *tag_n.entry(t.as_str()).or_default() += 1;
+                }
+            }
         }
+        idx.tags = crate::meta::tags::TAGS
+            .iter()
+            .filter_map(|t| tag_n.get(t).map(|n| (t.to_string(), *n)))
+            .collect();
         idx.counts.insert(Shelf::NewVolumes, idx.new_volumes.len());
         idx.counts.insert(Shelf::Bookmarks, store.bookmarks.len());
         idx.counts
@@ -236,11 +256,24 @@ pub fn page(store: &Store, idx: &Index, q: &Query) -> Page {
     let e = &store.entries;
     let st = &idx.stats;
     let needle = q.search.to_lowercase();
+    let meta = |i: usize| store.meta.get(&e[i].group);
     let text_ok = |i: usize| {
         needle.is_empty()
             || e[i].title.to_lowercase().contains(&needle)
             || e[i].series.to_lowercase().contains(&needle)
             || e[i].path.to_string_lossy().to_lowercase().contains(&needle)
+            // the original title or an author found online
+            || meta(i).is_some_and(|m| {
+                m.has_info()
+                    && m.titles
+                        .iter()
+                        .chain(&m.authors)
+                        .any(|t| t.to_lowercase().contains(&needle))
+            })
+    };
+    let tags_ok = |i: usize| {
+        q.tags.is_empty()
+            || meta(i).is_some_and(|m| m.has_info() && q.tags.iter().all(|t| m.tags.contains(t)))
     };
     let format_ok = |i: usize| match q.format {
         Format::Any => true,
@@ -278,7 +311,7 @@ pub fn page(store: &Store, idx: &Index, q: &Query) -> Page {
                 .queue
                 .iter()
                 .filter_map(|p| pos.get(p.as_path()).copied())
-                .filter(|&i| !e[i].hidden && text_ok(i) && format_ok(i))
+                .filter(|&i| !e[i].hidden && text_ok(i) && format_ok(i) && tags_ok(i))
                 .map(single)
                 .collect();
             out.reorderable = needle.is_empty() && q.format == Format::Any;
@@ -311,11 +344,12 @@ pub fn page(store: &Store, idx: &Index, q: &Query) -> Page {
             Shelf::Recent => recent(now, first, b.added),
             Shelf::NewVolumes => idx.new_volumes.contains(&i),
             Shelf::Folder(f) => b.path.starts_with(f),
+            Shelf::Review => meta(i).is_some_and(|m| m.state == crate::meta::State::Review),
             Shelf::Queue | Shelf::Tidy | Shelf::Bookmarks => false,
         }
     };
     let list: Vec<usize> = (0..e.len())
-        .filter(|&i| on_shelf(i) && format_ok(i) && text_ok(i))
+        .filter(|&i| on_shelf(i) && format_ok(i) && text_ok(i) && tags_ok(i))
         .collect();
 
     if needle.is_empty() && q.min_rating == 0 && matches!(q.shelf, Shelf::All | Shelf::Reading) {

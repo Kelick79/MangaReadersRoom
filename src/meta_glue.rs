@@ -1,0 +1,496 @@
+//! The app's side of "AI Smart 도서 정보": feeding the background lookup, taking its
+//! results, saving `metadata.json`, and the actions from the shelf and Options.
+//!
+//! Everything slow (network, the AI CLI, even finding the CLI on disk) runs on other
+//! threads; this file only moves small messages, so the window never waits.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::mpsc::{Receiver, channel};
+use std::time::{Duration, Instant};
+
+use eframe::egui;
+use manga_readers_room::i18n::{t, tf};
+use manga_readers_room::library::Kind;
+use manga_readers_room::meta::ai::{self, Cli};
+use manga_readers_room::meta::worker::{AiConf, Cmd, Event, Job, Worker};
+use manga_readers_room::meta::{SeriesMeta, State, Via};
+
+use super::{App, View};
+use crate::library_view::MetaAct;
+
+/// Wait this long after a scan before looking series up, so a big import settles first.
+const SETTLE: Duration = Duration::from_secs(20);
+
+#[derive(Default)]
+pub struct MetaRun {
+    worker: Option<Worker>,
+    /// Groups sent to the worker and not back yet.
+    queued: HashSet<String>,
+    /// Size of the current round, for "12/40".
+    round: usize,
+    idle_since: Option<Instant>,
+    last_look: Option<Instant>,
+    dirty_since: Option<Instant>,
+    clis: Vec<Cli>,
+    detect_rx: Option<Receiver<Vec<Cli>>>,
+    check_rx: Option<Receiver<Result<Duration, String>>>,
+    sent_ai: Option<(Option<Cli>, String, u32)>,
+    /// The user pressed "check again": say what was found.
+    redetect: bool,
+}
+
+impl App {
+    /// Start-up: look for the AI CLIs without holding up the first frame.
+    pub(super) fn meta_start(&mut self, ctx: &egui::Context) {
+        let (tx, rx) = channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(ai::detect());
+            ctx.request_repaint();
+        });
+        self.meta.detect_rx = Some(rx);
+    }
+
+    /// Every frame: cheap bookkeeping only.
+    pub(super) fn meta_tick(&mut self, ctx: &egui::Context) {
+        if let Some(rx) = &self.meta.detect_rx
+            && let Ok(found) = rx.try_recv()
+        {
+            self.store.meta.clis = found.iter().map(|c| c.kind).collect();
+            self.meta.clis = found;
+            self.meta.detect_rx = None;
+            self.store.meta.detecting = false;
+            if std::mem::take(&mut self.meta.redetect) {
+                self.store.meta.ai_note = Some(if self.store.meta.clis.is_empty() {
+                    (false, t("meta.cli_still_none").to_string())
+                } else {
+                    let names: Vec<_> = self.store.meta.clis.iter().map(|c| c.name()).collect();
+                    (true, tf("set.info.ai_found", &[&names.join(", ")]))
+                });
+            } else if self.store.meta.clis.is_empty() && self.store.meta_prefs.ai {
+                self.store.meta.ai_note = Some((false, t("meta.ai_missing").to_string()));
+            }
+        }
+        if let Some(rx) = &self.meta.check_rx
+            && let Ok(r) = rx.try_recv()
+        {
+            self.store.meta.checking = false;
+            self.store.meta.ai_note = Some(match r {
+                Ok(d) => (
+                    true,
+                    tf("meta.ai_ok", &[&format!("{:.1}", d.as_secs_f32())]),
+                ),
+                Err(e) => (false, tf("meta.ai_check_failed", &[&e])),
+            });
+            self.meta.check_rx = None;
+        }
+        self.meta_pump();
+        if !self.store.meta_prefs.online {
+            self.store.meta.progress = Default::default();
+            return;
+        }
+        let reading = self.view == View::Reader;
+        self.meta_worker(ctx).pause(reading);
+        self.store.meta.progress.paused = self.view == View::Reader && !self.meta.queued.is_empty();
+        self.meta_sync_ai();
+        // look for series without information once scans have settled
+        if self.bg.scanning {
+            self.meta.idle_since = None;
+        } else {
+            let idle = *self.meta.idle_since.get_or_insert_with(Instant::now);
+            let due = self
+                .meta
+                .last_look
+                .is_none_or(|t| t.elapsed() > Duration::from_secs(10));
+            if idle.elapsed() >= SETTLE && due && self.view == View::Library {
+                self.meta.last_look = Some(Instant::now());
+                self.meta_enqueue_missing();
+            } else if idle.elapsed() < SETTLE {
+                ctx.request_repaint_after(SETTLE.saturating_sub(idle.elapsed()));
+            }
+        }
+        // save shortly after results stop arriving
+        if let Some(t0) = self.meta.dirty_since
+            && t0.elapsed() > Duration::from_secs(2)
+        {
+            self.store.meta.save();
+            self.meta.dirty_since = None;
+        } else if self.meta.dirty_since.is_some() {
+            ctx.request_repaint_after(Duration::from_secs(2));
+        }
+    }
+
+    fn meta_worker(&mut self, ctx: &egui::Context) -> &Worker {
+        if self.meta.worker.is_none() {
+            let ctx = ctx.clone();
+            self.meta.worker = Some(Worker::start(move || ctx.request_repaint()));
+        }
+        self.meta.worker.as_ref().unwrap()
+    }
+
+    /// Tell the worker which AI to use (or none) whenever that changes.
+    fn meta_sync_ai(&mut self) {
+        let p = &self.store.meta_prefs;
+        let cli = if p.ai {
+            ai::pick(&self.meta.clis, p.cli)
+        } else {
+            None
+        };
+        let left = p
+            .daily_ai_calls
+            .saturating_sub(self.store.meta.ai_calls_today());
+        let model = cli
+            .as_ref()
+            .map(|c| p.model(c.kind).to_string())
+            .unwrap_or_default();
+        let want = (cli.clone(), model.clone(), left);
+        if self.meta.sent_ai.as_ref() == Some(&want) {
+            return;
+        }
+        if let Some(w) = &self.meta.worker {
+            w.send(Cmd::Ai(cli.map(|cli| AiConf {
+                cli,
+                model,
+                calls_left: left,
+            })));
+        }
+        self.meta.sent_ai = Some(want);
+    }
+
+    fn meta_pump(&mut self) {
+        let Some(w) = &self.meta.worker else { return };
+        let events: Vec<Event> = w.rx.try_iter().collect();
+        if events.is_empty() {
+            return;
+        }
+        let mut changed = false;
+        for ev in events {
+            match ev {
+                Event::Done(group, m) => {
+                    self.meta.queued.remove(&group);
+                    self.store.meta.progress.done += 1;
+                    changed |= self.meta_apply(&group, m);
+                }
+                Event::AiCalled => {
+                    self.store.meta.note_ai_call();
+                    self.meta.dirty_since.get_or_insert_with(Instant::now);
+                }
+                Event::AiFailed(e) => {
+                    self.store.meta.ai_note = Some((false, tf("meta.ai_failed", &[&e])));
+                }
+                Event::Offline(o) => self.store.meta.progress.offline = o,
+            }
+        }
+        if self.meta.queued.is_empty() {
+            self.store.meta.progress = Default::default();
+            self.meta.round = 0;
+        } else {
+            self.store.meta.progress.total = self.meta.round;
+        }
+        if changed {
+            self.store.touch();
+        }
+    }
+
+    fn meta_apply(&mut self, group: &str, m: SeriesMeta) -> bool {
+        // a group that no longer exists (books removed, regrouped) is not kept
+        if !self.store.entries.iter().any(|e| e.group == group) {
+            return false;
+        }
+        let mut m = m;
+        // keep the candidates around, so a wrong match can still be switched
+        if m.candidates.is_empty()
+            && let Some(old) = self.store.meta.get(group)
+        {
+            m.candidates = old.candidates.clone();
+        }
+        let ok = self.store.meta.put(group, m);
+        if ok {
+            self.meta.dirty_since.get_or_insert_with(Instant::now);
+        }
+        ok
+    }
+
+    /// The series (stacks and single books) as lookup jobs, by group.
+    fn meta_jobs(&self, only: Option<&HashSet<String>>) -> Vec<Job> {
+        let mut by: HashMap<&str, (String, usize, usize)> = HashMap::new();
+        for e in self.store.entries.iter().filter(|e| !e.hidden) {
+            if only.is_some_and(|o| !o.contains(&e.group)) {
+                continue;
+            }
+            let name = if e.series.is_empty() {
+                &e.title
+            } else {
+                &e.series
+            };
+            let slot = by.entry(e.group.as_str()).or_insert((name.clone(), 0, 0));
+            if e.kind == Kind::Novel {
+                slot.2 += 1;
+            } else {
+                slot.1 += 1;
+            }
+        }
+        let mut jobs: Vec<Job> = by
+            .into_iter()
+            .map(|(g, (name, comics, novels))| Job {
+                group: g.to_string(),
+                name,
+                kind: if novels > comics {
+                    Kind::Novel
+                } else {
+                    Kind::Comic
+                },
+                query: None,
+                pick: None,
+            })
+            .collect();
+        jobs.sort_by(|a, b| a.name.cmp(&b.name));
+        jobs
+    }
+
+    fn meta_send(&mut self, jobs: Vec<Job>) {
+        if jobs.is_empty() || !self.store.meta_prefs.online {
+            return;
+        }
+        for j in &jobs {
+            if self.meta.queued.insert(j.group.clone()) {
+                self.meta.round += 1;
+            }
+        }
+        self.store.meta.progress.total = self.meta.round;
+        if let Some(w) = &self.meta.worker {
+            w.send(Cmd::Jobs(jobs));
+        }
+    }
+
+    fn meta_enqueue_missing(&mut self) {
+        let jobs: Vec<Job> = self
+            .meta_jobs(None)
+            .into_iter()
+            .filter(|j| {
+                !self.meta.queued.contains(&j.group) && self.store.meta.get(&j.group).is_none()
+            })
+            .collect();
+        self.meta_send(jobs);
+    }
+
+    pub(super) fn meta_action(&mut self, ctx: &egui::Context, a: MetaAct) {
+        match a {
+            MetaAct::Offer { online, ai } => {
+                let p = &mut self.store.meta_prefs;
+                p.asked = true;
+                p.online = online;
+                p.ai = ai && !self.meta.clis.is_empty();
+                self.dirty = true;
+                if online {
+                    self.meta_worker(ctx);
+                    self.meta.last_look = None;
+                    self.meta.idle_since = Some(Instant::now() - SETTLE);
+                }
+            }
+            MetaAct::Refind(groups) => {
+                let set: HashSet<String> = groups.into_iter().collect();
+                // asked for explicitly: even the reader's own edits are looked up again
+                for g in &set {
+                    self.store.meta.series.remove(g);
+                }
+                self.store.touch();
+                self.meta.dirty_since.get_or_insert_with(Instant::now);
+                if self.store.meta_prefs.online {
+                    self.meta_worker(ctx);
+                    let jobs = self.meta_jobs(Some(&set));
+                    self.meta_send(jobs);
+                }
+            }
+            MetaAct::Search(group, q) => {
+                if !self.store.meta_prefs.online {
+                    self.store.meta_prefs.online = true;
+                    self.dirty = true;
+                }
+                self.meta_worker(ctx);
+                let set = HashSet::from([group]);
+                let jobs: Vec<Job> = self
+                    .meta_jobs(Some(&set))
+                    .into_iter()
+                    .map(|mut j| {
+                        j.query = Some(q.clone());
+                        j
+                    })
+                    .collect();
+                if let Some(m) = jobs
+                    .first()
+                    .and_then(|j| self.store.meta.series.get_mut(&j.group))
+                {
+                    m.locked = false;
+                }
+                self.meta_send(jobs);
+            }
+            MetaAct::Pick(group, k) => {
+                let Some(m) = self.store.meta.get(&group).cloned() else {
+                    return;
+                };
+                let Some(c) = m.candidates.get(k).cloned() else {
+                    return;
+                };
+                // the reader's choice shows at once from what the search returned; the
+                // other source's entry and the details follow in the background
+                let mut n = SeriesMeta::from_match(&m.query, &c, None, Via::Reader);
+                n.candidates = m.candidates.clone();
+                self.store.meta.put(&group, n);
+                self.store.touch();
+                self.meta.dirty_since.get_or_insert_with(Instant::now);
+                if self.store.meta_prefs.online {
+                    self.meta_worker(ctx);
+                    let set = HashSet::from([group]);
+                    let jobs: Vec<Job> = self
+                        .meta_jobs(Some(&set))
+                        .into_iter()
+                        .map(|mut j| {
+                            j.query = Some(m.query.clone());
+                            j.pick = Some(c.clone());
+                            j
+                        })
+                        .collect();
+                    self.meta_send(jobs);
+                }
+            }
+            MetaAct::Skip(group) => {
+                let q = self
+                    .store
+                    .meta
+                    .get(&group)
+                    .map(|m| m.query.clone())
+                    .unwrap_or_default();
+                self.store.meta.series.insert(
+                    group,
+                    SeriesMeta {
+                        state: State::Skipped,
+                        via: Via::Reader,
+                        query: q,
+                        locked: true,
+                        fetched: manga_readers_room::settings::now_secs(),
+                        ..Default::default()
+                    },
+                );
+                self.store.touch();
+                self.meta.dirty_since.get_or_insert_with(Instant::now);
+            }
+            MetaAct::Clear(groups) => {
+                for g in groups {
+                    self.store.meta.series.remove(&g);
+                    // cleared series are not looked up again until asked
+                    self.store.meta.series.insert(
+                        g,
+                        SeriesMeta {
+                            state: State::Skipped,
+                            locked: true,
+                            ..Default::default()
+                        },
+                    );
+                }
+                self.store.touch();
+                self.meta.dirty_since.get_or_insert_with(Instant::now);
+            }
+            MetaAct::Edit(group, m) => {
+                let mut m = *m;
+                m.locked = true;
+                if m.state != State::Found {
+                    m.state = State::Found;
+                    m.via = Via::Reader;
+                }
+                self.store.meta.series.insert(group, m);
+                self.store.touch();
+                self.meta.dirty_since.get_or_insert_with(Instant::now);
+            }
+            MetaAct::Settings => {
+                self.settings.open = true;
+                self.settings.tab = crate::settings_view::Tab::BookInfo;
+                self.settings.highlight_ai = Some(Instant::now());
+            }
+        }
+    }
+
+    pub(super) fn meta_request(&mut self, ctx: &egui::Context, r: &crate::settings_view::Request) {
+        use crate::settings_view::Request as R;
+        match r {
+            R::MetaFindNow => {
+                self.meta_worker(ctx);
+                self.meta.last_look = Some(Instant::now());
+                // also retry the ones that found nothing before
+                let retry: Vec<String> = self
+                    .store
+                    .meta
+                    .series
+                    .iter()
+                    .filter(|(_, m)| m.state == State::NotFound && !m.locked)
+                    .map(|(g, _)| g.clone())
+                    .collect();
+                for g in retry {
+                    self.store.meta.series.remove(&g);
+                }
+                self.meta_enqueue_missing();
+            }
+            R::MetaClearAll => {
+                self.store
+                    .meta
+                    .series
+                    .retain(|_, m| m.locked && m.state == State::Found);
+                if let Some(w) = &self.meta.worker {
+                    w.send(Cmd::Clear);
+                }
+                self.meta.queued.clear();
+                self.meta.round = 0;
+                self.store.touch();
+                self.store.meta.save();
+            }
+            R::MetaRedetect => {
+                if self.meta.detect_rx.is_none() {
+                    self.meta.redetect = true;
+                    self.store.meta.detecting = true;
+                    self.store.meta.ai_note = None;
+                    self.meta_start(ctx);
+                }
+            }
+            R::MetaCheckAi => {
+                self.store.meta.checking = true;
+                let want = self.store.meta_prefs.cli;
+                let prefs = self.store.meta_prefs.clone();
+                let (tx, rx) = channel();
+                let (dtx, drx) = channel();
+                let ctx = ctx.clone();
+                std::thread::spawn(move || {
+                    let found = ai::detect();
+                    let _ = dtx.send(found.clone());
+                    let r = match ai::pick(&found, want) {
+                        None => Err(t("meta.ai_missing").to_string()),
+                        Some(cli) => {
+                            ai::check(&cli, prefs.model(cli.kind)).map_err(|e| e.to_string())
+                        }
+                    };
+                    let _ = tx.send(r);
+                    ctx.request_repaint();
+                });
+                self.meta.check_rx = Some(rx);
+                self.meta.detect_rx = Some(drx);
+            }
+            R::MetaPrefsChanged => {
+                self.dirty = true;
+                if self.store.meta_prefs.online {
+                    self.meta_worker(ctx);
+                    self.meta.last_look = None;
+                } else if let Some(w) = &self.meta.worker {
+                    w.send(Cmd::Clear);
+                    self.meta.queued.clear();
+                    self.meta.round = 0;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn meta_exit(&mut self) {
+        if self.meta.dirty_since.is_some() {
+            self.store.meta.save_now();
+        }
+    }
+}
