@@ -12,6 +12,17 @@ version adds features and a patch version polishes them.
 Planned next: PDF support (0.3), reading history and bookmarks (0.4),
 automatic two-page pairing suggestions (0.5).
 
+## [0.2.5] - 2026-12-07
+
+### Added
+- **Restore defaults** at the bottom of the Viewing, Controls and Novels
+  settings tabs. It asks once before resetting. Viewing goes back to the
+  recommended image setup (high quality on: Lanczos scaling in linear light
+  with light sharpening at 0.15), Fit page, theme background, two-page
+  right-to-left spreads with the cover alone. Series and per-book settings,
+  your library and reading positions are not touched; a font file you picked
+  for novels is kept.
+
 ## [0.2.4] - 2026-12-07
 
 ### Changed
@@ -128,7 +139,8 @@ First preview.
   removes everything and asks before deleting your library data.
   A portable zip is also available.
 
-[Unreleased]: https://github.com/Kelick79/MangaReadersRoom/compare/v0.2.4...HEAD
+[Unreleased]: https://github.com/Kelick79/MangaReadersRoom/compare/v0.2.5...HEAD
+[0.2.5]: https://github.com/Kelick79/MangaReadersRoom/releases/tag/v0.2.5
 [0.2.4]: https://github.com/Kelick79/MangaReadersRoom/releases/tag/v0.2.4
 [0.2.3]: https://github.com/Kelick79/MangaReadersRoom/releases/tag/v0.2.3
 [0.2.2]: https://github.com/Kelick79/MangaReadersRoom/releases/tag/v0.2.2
