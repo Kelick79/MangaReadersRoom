@@ -9,6 +9,11 @@ version adds features and a patch version polishes them.
 
 ## [Unreleased]
 
+Planned next: library cleanup (0.3), reading history and bookmarks,
+automatic two-page pairing suggestions.
+
+## [0.2.6] - 2026-12-07
+
 PDF books.
 
 ### Added

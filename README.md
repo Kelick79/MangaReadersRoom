@@ -13,7 +13,7 @@ is saved on every page. Nothing extra to install, nothing left behind.
   (installer `setup.exe` or portable zip)
 - [What's new](CHANGELOG.md)
 
-## Features (v0.2.1)
+## Features (v0.2.6)
 
 - **Japanese manga mode**: right-to-left, two-page spreads, cover alone.
   Wide pages are shown alone automatically; one key fixes pairs that are
