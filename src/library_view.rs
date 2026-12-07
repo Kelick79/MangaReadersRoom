@@ -478,7 +478,7 @@ fn load_thumb(dir: &Path, book: &Path) -> Option<ColorImage> {
 /// Bookcloth colours for covers drawn in place of a missing picture: deep, slightly greyed
 /// tones that sit well on both the graphite and the paper shelf, so a row of them reads
 /// like a shelf of hardbacks rather than a row of app tiles.
-const CLOTH: [(u8, u8, u8); 10] = [
+const CLOTH: [(u8, u8, u8); 12] = [
     (0x6B, 0x2D, 0x30), // oxblood
     (0x2F, 0x4B, 0x3C), // forest
     (0x27, 0x38, 0x52), // navy
@@ -489,17 +489,26 @@ const CLOTH: [(u8, u8, u8); 10] = [
     (0x58, 0x5C, 0x3B), // olive
     (0x87, 0x47, 0x2E), // rust
     (0x47, 0x5A, 0x74), // slate blue
+    (0x6A, 0x3E, 0x2A), // tobacco
+    (0x3E, 0x4F, 0x5E), // steel
 ];
 /// Foil for the title and rules, like gilt on cloth.
 const FOIL: Color32 = Color32::from_rgb(0xEE, 0xE2, 0xC4);
 
-/// The same series always gets the same cloth, so its volumes look like a set.
+/// The same series always gets the same cloth, so its volumes look like a set. Each hue
+/// comes in a deep and a lighter tone: 24 cloths, so neighbours rarely match.
 fn cloth(key: &str) -> Color32 {
     let h = key
         .bytes()
         .fold(2166136261u32, |a, b| (a ^ b as u32).wrapping_mul(16777619));
-    let (r, g, b) = CLOTH[(h % CLOTH.len() as u32) as usize];
-    Color32::from_rgb(r, g, b)
+    let n = CLOTH.len() as u32;
+    let (r, g, b) = CLOTH[(h % n) as usize];
+    let base = Color32::from_rgb(r, g, b);
+    if (h / n) % 2 == 1 {
+        shade(base, 1.28)
+    } else {
+        base
+    }
 }
 
 fn shade(c: Color32, f: f32) -> Color32 {
