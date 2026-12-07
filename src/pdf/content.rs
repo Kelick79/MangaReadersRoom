@@ -47,11 +47,7 @@ pub fn scan(content: &[u8]) -> Summary {
     let mut ops: Vec<Obj> = Vec::new();
     let mut lx = Lexer::new(content);
     let num = |o: &Obj| o.as_f64().unwrap_or(0.0);
-    loop {
-        let t = match lx.token() {
-            Ok(Some(t)) => t,
-            _ => break,
-        };
+    while let Ok(Some(t)) = lx.token() {
         let op = match t {
             Tok::Word(w) => w,
             Tok::ArrayStart => {

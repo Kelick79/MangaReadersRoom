@@ -695,6 +695,9 @@ enum XRef {
     },
 }
 
+/// The objects of one decoded object stream, with their numbers.
+type ObjStream = Arc<Vec<(u32, Obj)>>;
+
 pub struct Doc {
     file: Mutex<File>,
     len: u64,
@@ -703,7 +706,7 @@ pub struct Doc {
     xref: HashMap<u32, XRef>,
     pub trailer: Dict,
     cache: Mutex<HashMap<u32, Arc<Obj>>>,
-    objstm: Mutex<HashMap<u32, Arc<Vec<(u32, Obj)>>>>,
+    objstm: Mutex<HashMap<u32, ObjStream>>,
 }
 
 impl Doc {
@@ -1025,7 +1028,7 @@ impl Doc {
         Ok(obj)
     }
 
-    fn object_stream(&self, num: u32) -> Result<Arc<Vec<(u32, Obj)>>> {
+    fn object_stream(&self, num: u32) -> Result<ObjStream> {
         if let Some(o) = self.objstm.lock().unwrap().get(&num) {
             return Ok(o.clone());
         }
