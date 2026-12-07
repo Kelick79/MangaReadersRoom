@@ -500,7 +500,6 @@ pub enum Action {
     Language(Option<String>),
     Settings,
     Hide(Vec<PathBuf>, bool),
-    Trash(Vec<PathBuf>),
     Queue(Vec<PathBuf>, bool),
     QueueOrder(Vec<PathBuf>),
     Rate(Vec<PathBuf>, u8),
@@ -539,7 +538,6 @@ pub struct LibraryView {
     anchor: Option<usize>,
     drag: Option<Drag>,
     merge: Option<MergeDialog>,
-    confirm_trash: Option<Vec<PathBuf>>,
     ui_state: LibraryUi,
     ui_loaded: bool,
 }
@@ -555,7 +553,6 @@ impl LibraryView {
             anchor: None,
             drag: None,
             merge: None,
-            confirm_trash: None,
             ui_state: LibraryUi::default(),
             ui_loaded: false,
         }
@@ -1272,7 +1269,6 @@ impl LibraryView {
         let mut drag_start: Option<usize> = None;
         let mut drag_end = false;
         let mut open_merge: Option<Vec<PathBuf>> = None;
-        let mut trash: Option<Vec<PathBuf>> = None;
         let moving: HashSet<PathBuf> = self
             .drag
             .as_ref()
@@ -1555,13 +1551,6 @@ impl LibraryView {
                         out.push(Action::Hide(targets.clone(), true));
                         ui.close();
                     }
-                    if ui
-                        .button(egui::RichText::new(t("lib.trash")).color(l.accent))
-                        .clicked()
-                    {
-                        trash = Some(targets.clone());
-                        ui.close();
-                    }
                 });
             }
             // wooden ledge under each row
@@ -1584,9 +1573,6 @@ impl LibraryView {
                 books: b,
                 search: String::new(),
             });
-        }
-        if trash.is_some() {
-            self.confirm_trash = trash;
         }
         if let Some((k, m)) = click {
             self.click(store, k, m, out);
@@ -1828,54 +1814,6 @@ impl LibraryView {
     // ------------------------------------------------------------------ dialogs
 
     fn dialogs(&mut self, ctx: &egui::Context, store: &Store, l: &Look, out: &mut Vec<Action>) {
-        if let Some(books) = self.confirm_trash.clone() {
-            let mut open = true;
-            let mut done = false;
-            egui::Window::new(t("lib.trash_title"))
-                .collapsible(false)
-                .resizable(false)
-                .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
-                .open(&mut open)
-                .show(ctx, |ui| {
-                    ui.set_max_width(460.0);
-                    ui.label(tf("lib.trash_body", &[&books.len().to_string()]));
-                    ui.add_space(6.0);
-                    egui::ScrollArea::vertical()
-                        .max_height(160.0)
-                        .show(ui, |ui| {
-                            for b in &books {
-                                ui.label(
-                                    egui::RichText::new(b.display().to_string())
-                                        .size(12.0)
-                                        .color(l.dim),
-                                );
-                            }
-                        });
-                    ui.add_space(10.0);
-                    ui.horizontal(|ui| {
-                        if ui
-                            .add(
-                                egui::Button::new(
-                                    egui::RichText::new(t("lib.trash_go")).color(Color32::WHITE),
-                                )
-                                .fill(l.accent),
-                            )
-                            .clicked()
-                        {
-                            out.push(Action::Trash(books.clone()));
-                            self.selected.clear();
-                            done = true;
-                        }
-                        if ui.button(t("btn.cancel")).clicked() {
-                            done = true;
-                        }
-                    });
-                });
-            if done || !open {
-                self.confirm_trash = None;
-            }
-        }
-
         if let Some(m) = &mut self.merge {
             let mut open = true;
             let mut done = false;

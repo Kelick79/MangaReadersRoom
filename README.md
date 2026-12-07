@@ -13,7 +13,7 @@ is saved on every page. Nothing extra to install, nothing left behind.
   (installer `setup.exe` or portable zip)
 - [What's new](CHANGELOG.md)
 
-## Features (v0.3.0)
+## Features (v0.3.1)
 
 - **Japanese manga mode**: right-to-left, two-page spreads, cover alone.
   Wide pages are shown alone automatically; one key fixes pairs that are
@@ -45,8 +45,8 @@ is saved on every page. Nothing extra to install, nothing left behind.
   next, bookmarks, recently added, new volumes, needs tidying), a folder
   tree, Images / Text filter, sorting by rating, and search. Follows
   Windows light / dark, or pick Night (graphite) or Day (paper and wood).
-- **Organise**: select several books (Ctrl / Shift+click, Ctrl+A), hide,
-  move to the Recycle Bin, mark read or unread, merge or split series, rate
+- **Organise**: select several books (Ctrl / Shift+click, Ctrl+A), hide
+  (files are never deleted), mark read or unread, merge or split series, rate
   books and series, drag to order Read next and the volumes of a series,
   drop a folder or book on the window to add it.
 - **Bookmarks**: B while reading; the Bookmarks shelf opens the book at that

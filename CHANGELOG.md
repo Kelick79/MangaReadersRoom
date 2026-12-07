@@ -12,6 +12,15 @@ version adds features and a patch version polishes them.
 Planned next: book information (titles, authors, genres) from public
 sources with optional AI help, automatic two-page pairing suggestions.
 
+## [0.3.1] - 2026-12-07
+
+Books are only ever hidden.
+
+### Removed
+- **"Move to Recycle Bin" is gone.** The app never deletes or moves your
+  files: removing a book from the library hides it (Delete, with Undo), and
+  the Hidden shelf brings it back.
+
 ## [0.3.0] - 2026-12-07
 
 Library cleanup: organise thousands of books, hide what you don't want,
@@ -27,12 +36,10 @@ keep a read-next list, rate, and bookmark.
   actions for the selection. Esc clears it.
 - **Right-click menu on every book or series**: open, Read next, rating, mark
   as read or unread, remove from Continue reading, add to or take out of a
-  series, show in Explorer, hide, and move to the Recycle Bin.
+  series, show in Explorer, and hide.
 - **Hide books.** Hidden books leave every shelf and do not come back on the
   next scan; the Hidden shelf lists them so you can show them again. Delete
   hides the selection, and the notice at the bottom has Undo.
-- **Move to Recycle Bin**, after a confirmation that lists the files. There is
-  no permanent delete.
 - **Read next.** Mark books with the ribbon on the cover, Q, or the menu.
   Drag to change the order (several at once too). The front of the list
   appears after the books you are reading, and a book leaves the list when

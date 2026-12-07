@@ -181,7 +181,6 @@ impl App {
                 };
                 self.notify(text, Some((t("lib.undo"), Fix::Unhide(books, !hidden))));
             }
-            A::Trash(books) => self.trash(&books),
             A::Queue(books, on) => {
                 if on {
                     for b in books {
@@ -295,35 +294,6 @@ impl App {
                 Some((t("lib.undo"), Fix::AddRoot(r.to_path_buf()))),
             );
         }
-    }
-
-    /// Send books to the recycle bin (never a permanent delete). Volumes inside an
-    /// archive cannot be binned on their own; they are skipped.
-    fn trash(&mut self, books: &[PathBuf]) {
-        let mut done: Vec<PathBuf> = Vec::new();
-        let mut failed = 0;
-        for b in books {
-            if !b.exists() {
-                failed += 1;
-                continue;
-            }
-            match trash::delete(b) {
-                Ok(()) => done.push(b.clone()),
-                Err(e) => {
-                    log::warn!("trash {}: {e}", b.display());
-                    failed += 1;
-                }
-            }
-        }
-        self.store.entries.retain(|e| !done.contains(&e.path));
-        self.store.queue.retain(|q| !done.contains(q));
-        self.changed();
-        let mut text = tf("lib.trashed", &[&done.len().to_string()]);
-        if failed > 0 {
-            text.push_str(" · ");
-            text.push_str(&tf("lib.trash_failed", &[&failed.to_string()]));
-        }
-        self.notify(text, None);
     }
 
     /// A file or folder dropped on the window. A folder of books joins the library; a
