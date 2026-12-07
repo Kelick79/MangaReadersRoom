@@ -217,12 +217,14 @@ impl App {
         match source::open(path) {
             Ok((src, start)) if !src.is_empty() => {
                 let src: Arc<dyn PageSource> = Arc::from(src);
-                let kind = if src.is_text_book() {
-                    Kind::Novel
-                } else {
-                    Kind::Comic
-                };
-                self.store.remember(src.id(), kind);
+                // Whether a new PDF is really a text book is checked in the background,
+                // so opening never waits on it.
+                self.store.remember(src.id(), Kind::Comic);
+                if source::has_ext(&src.id().to_string_lossy(), source::PDF_EXTS)
+                    && !self.store.pdf_checked.contains(src.id())
+                {
+                    self.bg.check_pdfs(vec![src.id().to_path_buf()]);
+                }
                 let key = Store::key(src.id());
                 let saved_page = self.store.books.get(&key).map(|b| b.page);
                 let (mut opts, fit, pref) = self.store.resolve_view(src.id());

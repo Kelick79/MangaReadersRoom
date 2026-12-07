@@ -377,7 +377,9 @@ const BOOK_EXTS: &[&str] = &[
     "zip", "cbz", "txt", "pdf", "rar", "cbr", "7z", "cb7", "epub",
 ];
 
-/// What kind of book a path is, if any.
+/// What kind of book a path is, if any. Cheap: it never opens a file, so it is safe on
+/// the UI thread. PDFs answer [`Kind::Comic`] here; whether one is really a text book is
+/// worked out later in the background ([`pdf_kind`]).
 pub fn classify(path: &Path) -> Option<Kind> {
     let name = path.file_name()?.to_str()?;
     if path.is_dir() {
@@ -386,7 +388,7 @@ pub fn classify(path: &Path) -> Option<Kind> {
     if source::has_ext(name, ARCHIVE_EXTS) {
         Some(Kind::Comic)
     } else if source::has_ext(name, source::PDF_EXTS) {
-        Some(pdf_kind(path))
+        Some(Kind::Comic)
     } else if source::has_ext(name, &["txt"]) {
         Some(Kind::Novel)
     } else {
@@ -395,6 +397,7 @@ pub fn classify(path: &Path) -> Option<Kind> {
 }
 
 /// A PDF with a real text layer is a text book; scans (even with OCR text) are comics.
+/// Reads part of the file: call it off the UI thread.
 pub fn pdf_kind(path: &Path) -> Kind {
     if crate::pdf::is_text_book(path) {
         Kind::Novel
@@ -446,8 +449,8 @@ fn walk(dir: &Path, depth: usize, out: &mut Vec<(PathBuf, Kind)>) {
         } else if source::has_ext(&name, ARCHIVE_EXTS) {
             out.push((p, Kind::Comic));
         } else if source::has_ext(&name, source::PDF_EXTS) {
-            let k = pdf_kind(&p);
-            out.push((p, k));
+            // the text-layer check runs afterwards, only for PDFs not seen before
+            out.push((p, Kind::Comic));
         } else if source::has_ext(&name, &["txt"]) {
             out.push((p, Kind::Novel));
         } else if source::has_ext(&name, IMAGE_EXTS) {
@@ -582,10 +585,23 @@ pub fn thumb_name(path: &Path) -> String {
 
 /// Decode the first page of a comic and return a JPEG thumbnail `height` pixels tall.
 pub fn make_thumbnail(path: &Path, height: u32) -> Option<Vec<u8>> {
-    let (src, _) = source::open(path).ok()?;
-    let bytes = (0..src.len().min(3)).find_map(|i| src.read(i).ok())?;
-    let img = image::load_from_memory(&bytes).ok()?;
+    let img = if source::has_ext(&path.to_string_lossy(), source::PDF_EXTS) {
+        // A PDF cover that pdfium has to draw is drawn small, not at reading size.
+        let pdf = crate::pdf::PdfSource::open(path).ok()?;
+        (0..source::PageSource::len(&pdf).min(3)).find_map(|i| pdf.cover(i, height * 2))?
+    } else {
+        let (src, _) = source::open(path).ok()?;
+        let bytes = (0..src.len().min(3)).find_map(|i| src.read(i).ok())?;
+        image::load_from_memory(&bytes).ok()?
+    };
     let w = (img.width() as f32 * height as f32 / img.height().max(1) as f32).round() as u32;
+    // A quick box reduction to about twice the size first: Lanczos over a full-size
+    // scan costs several times more and looks the same at cover size.
+    let img = if img.height() > height * 3 {
+        img.thumbnail(w.max(1) * 2, height * 2)
+    } else {
+        img
+    };
     let thumb = img.resize_exact(w.max(1), height, image::imageops::FilterType::Lanczos3);
     let mut out = Vec::new();
     thumb
