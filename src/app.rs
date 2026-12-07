@@ -77,7 +77,7 @@ pub struct App {
     book: Option<Book>,
     text: Option<TextBook>,
     /// Font settings the reading font was last installed for.
-    font_for: Option<(TextFont, Option<PathBuf>)>,
+    font_for: Option<(TextFont, Option<PathBuf>, u32)>,
     font_name: String,
     last_title: String,
     filters: Filters,
@@ -1078,7 +1078,6 @@ impl App {
         let before = self.store.text_style.clone();
         let mut toc = false;
         let marked = self.bookmark_here().is_some();
-        let font_name = self.font_name.clone();
         // both the centre and the right zone edit the style
         let style = std::cell::RefCell::new(self.store.text_style.clone());
         ui_kit::three_zones(
@@ -1122,14 +1121,7 @@ impl App {
                     &[(false, t("view.single")), (true, t("view.double"))],
                 );
                 ui.add_space(6.0);
-                ui_kit::segmented(
-                    ui,
-                    &mut st.font,
-                    &[
-                        (TextFont::Serif, t("txt.serif")),
-                        (TextFont::Sans, t("txt.sans")),
-                    ],
-                );
+                text_view::font_picker(ui, st, 150.0);
                 ui.add_space(6.0);
                 if ui_kit::ghost_button(ui, "A−").clicked() {
                     st.size = (st.size - 1.0).max(12.0);
@@ -1171,26 +1163,6 @@ impl App {
                     menu_switch(ui, t("txt.two_page"), &mut st.two_page, || {});
                     menu_switch(ui, t("txt.justify"), &mut st.justify, || {});
                     menu_switch(ui, t("txt.indent"), &mut st.indent, || {});
-                    ui_kit::section(ui, t("txt.font_file"));
-                    ui.horizontal(|ui| {
-                        if ui
-                            .button(t("txt.font_file"))
-                            .on_hover_text(font_name.as_str())
-                            .clicked()
-                        {
-                            st.custom_font = rfd::FileDialog::new()
-                                .add_filter("font", &["ttf", "otf", "ttc"])
-                                .pick_file();
-                        }
-                        if st.custom_font.is_some()
-                            && ui
-                                .small_button("✕")
-                                .on_hover_text(t("txt.system_font"))
-                                .clicked()
-                        {
-                            st.custom_font = None;
-                        }
-                    });
                     ui.separator();
                     if ui.button(t("txt.defaults")).clicked() {
                         *st = Default::default();
@@ -1239,7 +1211,7 @@ impl App {
     fn draw_text(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let st = self.store.text_style.clone();
-        let want = (st.font, st.custom_font.clone());
+        let want = (st.font, st.custom_font.clone(), st.custom_font_index);
         if self.font_for.as_ref() != Some(&want) {
             self.font_name = text_view::install_font(&ctx, &st);
             self.font_for = Some(want);
