@@ -12,6 +12,25 @@ version adds features and a patch version polishes them.
 Planned next: library cleanup (0.3), reading history and bookmarks,
 automatic two-page pairing suggestions.
 
+## [0.2.7] - 2026-12-07
+
+A more book-like novel page, and firmer lines in shrunk manga pages.
+
+### Changed
+- **Justified text is set like a printed book.** The extra room in a line now
+  goes into the spaces between words instead of between every letter, so
+  words no longer look letter-spaced. Japanese lines without spaces spread
+  it evenly between characters.
+- **Paper presets refined.** Sepia is lighter and less yellow with a deep
+  brown ink (contrast 9.2:1, was 7.2:1); Dark matches the graphite theme with
+  warm grey text; Black uses a softer warm grey that doesn't glare.
+- **Better reading fonts when you have them.** If RIDIBatang, KoPubWorld
+  Batang, Noto Serif KR or Nanum Myeongjo is installed (Sans: Pretendard,
+  Noto Sans KR, Nanum Barun Gothic), it is used before the Windows default.
+- **Manga line weight.** When a page is shrunk a lot (about 1.6x or more),
+  thin ink lines are deepened slightly so they don't fade to grey. White stays
+  white, black stays black, and colour areas are left alone. No setting.
+
 ## [0.2.6] - 2026-12-07
 
 PDF books.
@@ -38,25 +57,6 @@ PDF books.
 
 ### Changed
 - The download is about 4 MB larger because it now includes pdfium.
-
-## [0.2.6] - 2026-12-07
-
-A more book-like novel page, and firmer lines in shrunk manga pages.
-
-### Changed
-- **Justified text is set like a printed book.** The extra room in a line now
-  goes into the spaces between words instead of between every letter, so
-  words no longer look letter-spaced. Japanese lines without spaces spread
-  it evenly between characters.
-- **Paper presets refined.** Sepia is lighter and less yellow with a deep
-  brown ink (contrast 9.2:1, was 7.2:1); Dark matches the graphite theme with
-  warm grey text; Black uses a softer warm grey that doesn't glare.
-- **Better reading fonts when you have them.** If RIDIBatang, KoPubWorld
-  Batang, Noto Serif KR or Nanum Myeongjo is installed (Sans: Pretendard,
-  Noto Sans KR, Nanum Barun Gothic), it is used before the Windows default.
-- **Manga line weight.** When a page is shrunk a lot (about 1.6x or more),
-  thin ink lines are deepened slightly so they don't fade to grey. White stays
-  white, black stays black, and colour areas are left alone. No setting.
 
 ## [0.2.5] - 2026-12-07
 
@@ -185,7 +185,8 @@ First preview.
   removes everything and asks before deleting your library data.
   A portable zip is also available.
 
-[Unreleased]: https://github.com/Kelick79/MangaReadersRoom/compare/v0.2.6...HEAD
+[Unreleased]: https://github.com/Kelick79/MangaReadersRoom/compare/v0.2.7...HEAD
+[0.2.7]: https://github.com/Kelick79/MangaReadersRoom/releases/tag/v0.2.7
 [0.2.6]: https://github.com/Kelick79/MangaReadersRoom/releases/tag/v0.2.6
 [0.2.5]: https://github.com/Kelick79/MangaReadersRoom/releases/tag/v0.2.5
 [0.2.4]: https://github.com/Kelick79/MangaReadersRoom/releases/tag/v0.2.4

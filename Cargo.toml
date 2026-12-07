@@ -1,6 +1,6 @@
 [package]
 name = "manga-readers-room"
-version = "0.2.6"
+version = "0.2.7"
 edition = "2024"
 authors = ["Kelick - Directed by Human"]
 description = "A quiet, fast reading room for manga, comics and novels"
