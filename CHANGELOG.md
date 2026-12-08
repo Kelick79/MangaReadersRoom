@@ -11,6 +11,57 @@ version adds features and a patch version polishes them.
 
 Planned next: automatic two-page pairing suggestions, reading history.
 
+## [0.4.6] - 2026-12-08
+
+Faster where you feel it: turning pages, opening books, PDFs and novels.
+
+Measured before and after on the same machine with test books (the tool is
+in the repository: `examples/perf_bench.rs`). The pictures on screen are the
+same, down to the last pixel.
+
+### Changed
+- **Pages are ready about three times sooner.** Black-and-white pages, which
+  is most manga, are now prepared on one channel instead of four, and JPEG
+  goes straight to its decoder. A 1600x2400 grey JPEG page: 88 ms before,
+  27 ms now. Grey PNG: 76 to 15 ms. A 2866x4096 page: 223 to 107 ms. Colour
+  JPEG and WebP pages take about as long as before.
+- **Holding the key down to leaf through a book no longer stutters.** The
+  copy of each page to the graphics card (tens of megabytes) moved off the
+  window's own thread. Leafing through 40 spreads at 30 a second: frames
+  longer than 12 ms went from 20 to none, and 36 of the 40 spreads were on
+  screen in time instead of 15.
+- **A slow, sleeping or unplugged drive no longer freezes the window.**
+  Books are read from disk in the background. A drive that answers at once
+  opens the book in the same instant as before; one that takes its time
+  shows "Opening …" while everything else keeps working. Esc cancels.
+- **PDF pages are quicker.** Scanned pages take the new path (72 to 27 ms a
+  page). Pages drawn by pdfium (text, vector art) reach the screen without
+  five copies in between: 59 to about 35 ms.
+- **Novels open faster.** The encoding of a `.txt` is now recognised from a
+  sample instead of the whole file. A 5 MB Korean (CP949) novel: 558 ms
+  before, 97 ms now. The whole file is still read when the sample leaves any
+  doubt.
+- **Covers appear sooner on a first scan.** Each cover is made in about 19 ms
+  instead of 25, and two to four are made at a time depending on your
+  processor. Grey covers are stored grey, a little smaller.
+- **Book information arrives sooner.** The databases are asked side by side
+  instead of one after another, each still at its own polite pace, and an AI
+  tool's answer is used the moment the tool finishes.
+- The library is on screen a little sooner at start (book names are re-read
+  on all cores).
+
+### Checked, no change needed
+- With nothing happening, the app uses no processor time, in the library and
+  while reading.
+- Saving a library of 2,500 books takes about 1 ms and is written in the
+  background; scrolling that library drops no frames.
+
+### For developers
+- `cargo run --release --example perf_bench -- decode|store|covers|text …`
+  times the hot paths without a window.
+- `RUST_LOG=perf=debug` logs start-up stages, page uploads, frames over
+  12 ms and how long a turned page took to appear.
+
 ## [0.4.5] - 2026-12-08
 
 Ordinary novels found; AI tools found, and quicker.

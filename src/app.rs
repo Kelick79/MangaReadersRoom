@@ -2054,6 +2054,11 @@ impl App {
     /// "Opening …" once a book has kept the reader waiting for a moment.
     fn opening_notice(&mut self, ctx: &egui::Context) {
         let Some(o) = &self.opening else { return };
+        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            // the thread finishes on its own; its answer is simply not used
+            self.opening = None;
+            return;
+        }
         const QUIET: Duration = Duration::from_millis(300);
         let waited = o.since.elapsed();
         if waited < QUIET {

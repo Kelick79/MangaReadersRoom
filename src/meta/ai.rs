@@ -576,7 +576,8 @@ fn run_once(
                 kill_tree(&mut child);
                 return Err(AiError::Timeout);
             }
-            Ok(None) => std::thread::sleep(Duration::from_millis(200)),
+            // checked often: the answer is used the moment the tool exits
+            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
             Err(e) => return Err(AiError::Failed(e.to_string())),
         }
     };

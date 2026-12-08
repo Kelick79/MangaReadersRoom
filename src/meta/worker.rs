@@ -386,8 +386,18 @@ fn look_up(job: &Job, query: Option<&str>) -> Outcome {
     if q.is_empty() {
         return Outcome::Nothing(q);
     }
-    let a = sources::anilist_search(&q);
-    let m = sources::mangaupdates_search(&q);
+    // The sources are different sites, each with its own pace, so they are asked side by
+    // side: a series takes as long as its slowest source instead of all of them added up.
+    // A novel is always looked for on Wikidata, so that search starts at once too.
+    let (a, m, early_wd) = std::thread::scope(|s| {
+        let a = s.spawn(|| sources::anilist_search(&q));
+        let w = (job.kind == Kind::Novel).then(|| s.spawn(|| sources::wikidata_search(&q)));
+        let m = sources::mangaupdates_search(&q);
+        let joined = |r: std::thread::Result<Result<Vec<Candidate>, NetError>>| {
+            r.unwrap_or(Err(NetError::Parse))
+        };
+        (joined(a.join()), m, w.map(|w| joined(w.join())))
+    });
     let offline = matches!(a, Err(NetError::Offline)) && matches!(m, Err(NetError::Offline));
     let mut all: Vec<Candidate> = a.unwrap_or_default();
     all.extend(m.unwrap_or_default());
@@ -398,7 +408,7 @@ fn look_up(job: &Job, query: Option<&str>) -> Outcome {
         .is_some_and(|r| r.0 >= score::SURE);
     let mut wd_offline = true;
     if job.kind == Kind::Novel || !comics_sure {
-        match sources::wikidata_search(&q) {
+        match early_wd.unwrap_or_else(|| sources::wikidata_search(&q)) {
             Ok(w) => {
                 wd_offline = false;
                 all.extend(w);
