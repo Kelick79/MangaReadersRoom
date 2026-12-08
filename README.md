@@ -16,7 +16,7 @@ is saved on every page. Nothing extra to install, nothing left behind.
 
 [![Manga Readers Room library](docs/images/library-night.webp)](https://kelick79.github.io/MangaReadersRoom/)
 
-## Features (v0.4.1)
+## Features (v0.4.2)
 
 - **Japanese manga mode**: right-to-left, two-page spreads, cover alone.
   Wide pages are shown alone automatically; one key fixes pairs that are
@@ -70,7 +70,8 @@ is saved on every page. Nothing extra to install, nothing left behind.
   status and original title for each series from AniList, MangaUpdates and
   Open Library, with no account or key. Filter by genre and tag; unsure
   matches wait on a "Needs a look" shelf. Optional AI help through your own
-  Claude Code or Codex CLI picks among database results, never invents
+  Claude Code or Codex CLI (each shown with its install status and a
+  connection test in Settings) picks among database results, never invents
   them. Only series names are sent. Japanese series open right-to-left
   automatically.
 - **Archives of volumes**: a ZIP holding one folder per volume becomes a

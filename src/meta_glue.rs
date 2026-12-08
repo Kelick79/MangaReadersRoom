@@ -13,7 +13,7 @@ use manga_readers_room::i18n::{t, tf};
 use manga_readers_room::library::Kind;
 use manga_readers_room::meta::ai::{self, Cli};
 use manga_readers_room::meta::worker::{AiConf, Cmd, Event, Job, Worker};
-use manga_readers_room::meta::{SeriesMeta, State, Via};
+use manga_readers_room::meta::{CliKind, SeriesMeta, State, Via};
 
 use super::{App, View};
 use crate::library_view::MetaAct;
@@ -33,7 +33,7 @@ pub struct MetaRun {
     dirty_since: Option<Instant>,
     clis: Vec<Cli>,
     detect_rx: Option<Receiver<Vec<Cli>>>,
-    check_rx: Option<Receiver<Result<Duration, String>>>,
+    check_rx: Option<Receiver<(CliKind, Result<Duration, String>)>>,
     sent_ai: Option<(Option<Cli>, String, u32)>,
     /// The user pressed "check again": say what was found.
     redetect: bool,
@@ -57,6 +57,10 @@ impl App {
             && let Ok(found) = rx.try_recv()
         {
             self.store.meta.clis = found.iter().map(|c| c.kind).collect();
+            self.store.meta.cli_found = found
+                .iter()
+                .map(|c| (c.kind, c.path.display().to_string(), c.version.clone()))
+                .collect();
             self.meta.clis = found;
             self.meta.detect_rx = None;
             self.store.meta.detecting = false;
@@ -74,14 +78,17 @@ impl App {
         if let Some(rx) = &self.meta.check_rx
             && let Ok(r) = rx.try_recv()
         {
-            self.store.meta.checking = false;
-            self.store.meta.ai_note = Some(match r {
+            let (kind, r) = r;
+            self.store.meta.checking = None;
+            let note = match r {
                 Ok(d) => (
                     true,
                     tf("meta.ai_ok", &[&format!("{:.1}", d.as_secs_f32())]),
                 ),
-                Err(e) => (false, tf("meta.ai_check_failed", &[&e])),
-            });
+                Err(e) => (false, e),
+            };
+            self.store.meta.cli_checks.insert(kind, note.clone());
+            self.store.meta.ai_note = Some(note);
             self.meta.check_rx = None;
         }
         self.meta_pump();
@@ -132,7 +139,21 @@ impl App {
     fn meta_sync_ai(&mut self) {
         let p = &self.store.meta_prefs;
         let cli = if p.ai {
-            ai::pick(&self.meta.clis, p.cli)
+            // "Automatic": skip a CLI whose last test failed when the other one is there
+            let checks = &self.store.meta.cli_checks;
+            let usable: Vec<Cli> = self
+                .meta
+                .clis
+                .iter()
+                .filter(|c| checks.get(&c.kind).is_none_or(|(ok, _)| *ok))
+                .cloned()
+                .collect();
+            let pool = if p.cli.is_none() && !usable.is_empty() {
+                &usable
+            } else {
+                &self.meta.clis
+            };
+            ai::pick(pool, p.cli)
         } else {
             None
         };
@@ -451,23 +472,28 @@ impl App {
                     self.meta_start(ctx);
                 }
             }
-            R::MetaCheckAi => {
-                self.store.meta.checking = true;
-                let want = self.store.meta_prefs.cli;
-                let prefs = self.store.meta_prefs.clone();
+            R::MetaCheckCli(kind) => {
+                if self.store.meta.checking.is_some() {
+                    return;
+                }
+                let kind = *kind;
+                self.store.meta.checking = Some(kind);
+                self.store.meta.cli_checks.remove(&kind);
+                let model = self.store.meta_prefs.model(kind).to_string();
                 let (tx, rx) = channel();
                 let (dtx, drx) = channel();
                 let ctx = ctx.clone();
                 std::thread::spawn(move || {
+                    // look again first, so a CLI installed a minute ago is found
                     let found = ai::detect();
                     let _ = dtx.send(found.clone());
-                    let r = match ai::pick(&found, want) {
-                        None => Err(t("meta.ai_missing").to_string()),
-                        Some(cli) => {
-                            ai::check(&cli, prefs.model(cli.kind)).map_err(|e| e.to_string())
-                        }
+                    let r = match found.iter().find(|c| c.kind == kind) {
+                        None => Err(t("meta.diag.missing").to_string()),
+                        Some(cli) => ai::check(cli, &model).map_err(|e| {
+                            format!("{} ({e})", t(e.hint_key()))
+                        }),
                     };
-                    let _ = tx.send(r);
+                    let _ = tx.send((kind, r));
                     ctx.request_repaint();
                 });
                 self.meta.check_rx = Some(rx);

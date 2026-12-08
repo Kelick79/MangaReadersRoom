@@ -317,9 +317,15 @@ pub struct MetaStore {
     /// (worked, message).
     #[serde(skip)]
     pub ai_note: Option<(bool, String)>,
-    /// An AI connection check is running.
+    /// Path and version of each CLI found, for Settings.
     #[serde(skip)]
-    pub checking: bool,
+    pub cli_found: Vec<(CliKind, String, Option<String>)>,
+    /// The last connection test of each CLI: (worked, message).
+    #[serde(skip)]
+    pub cli_checks: HashMap<CliKind, (bool, String)>,
+    /// The CLI whose connection test is running.
+    #[serde(skip)]
+    pub checking: Option<CliKind>,
     /// Looking for the CLIs again after "check again".
     #[serde(skip)]
     pub detecting: bool,
