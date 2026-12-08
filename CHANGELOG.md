@@ -9,6 +9,10 @@ version adds features and a patch version polishes them.
 
 ## [Unreleased]
 
+Planned next: automatic two-page pairing suggestions, reading history.
+
+## [0.4.1] - 2026-12-07
+
 Libraries on external drives are safe.
 
 ### Fixed
@@ -36,7 +40,13 @@ Libraries on external drives are safe.
   is gone for good): right-click the folder or use Settings → General. A
   second click confirms, and the notice offers undo.
 
-Planned next: automatic two-page pairing suggestions, reading history.
+### Changed
+- **The licence and third-party notices now ship with the app.** The
+  installer and the portable zip include `LICENSE.txt` (source-available,
+  all rights reserved) and `THIRD_PARTY_NOTICES.md`, which credits every
+  open-source component the app is built on.
+- **A security policy** (`SECURITY.md`) explains how to report a
+  vulnerability privately.
 
 ## [0.4.0] - 2026-12-07
 
