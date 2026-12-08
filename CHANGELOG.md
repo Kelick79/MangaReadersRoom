@@ -9,7 +9,41 @@ version adds features and a patch version polishes them.
 
 ## [Unreleased]
 
-Planned next: automatic two-page pairing suggestions, reading history.
+Planned next: automatic two-page pairing, margin crop, levels, reading
+history. See [docs/ROADMAP.md](docs/ROADMAP.md).
+
+## [0.5.0] - 2026-12-08
+
+RAR, 7z, picture EPUB and new picture formats.
+
+### Added
+- **RAR / CBR and 7z / CB7 archives**, RAR 4 and RAR 5 included. They read
+  like ZIP / CBZ: page order, covers, the library scan, volume folders inside
+  one archive, reading position. Nothing is unpacked to disk. In a *solid*
+  archive (7-Zip's default) the first page shows as soon as it is decoded,
+  without waiting for the rest of the book (in a test with a 150-page, 75 MB
+  solid 7z, the first page was ready in 3 ms, the whole book in 0.1 s).
+- **Picture EPUBs** (fixed-layout manga and comics) open in the book's own page
+  order, right-to-left when the book says so. DRM-protected EPUBs and text
+  EPUBs say why they cannot open instead of failing silently.
+- **AVIF and JPEG XL pages**, in folders and inside archives. (WebP, lossy and
+  lossless, already worked.)
+- Windows "Open with" now lists the app for .cbr, .rar, .cb7, .7z, .epub,
+  .avif and .jxl files (never as the default unless you choose it).
+
+### Fixed
+- **Japanese and Korean file names in old ZIPs** (made by Windows tools that
+  store names as Shift-JIS or CP949) were garbled. The code page is now
+  worked out from all of the archive's names together, so page order and
+  volume folder names come out right. The same goes for RAR 4 archives.
+- An archive is recognised by its contents, not its extension: a ZIP named
+  .cbr (common) opens.
+
+### Notes
+- Archives split into parts (.part1.rar …) and password-protected archives
+  do not open yet.
+- RAR support uses the pure-Rust `rars` library (Apache-2.0), not RARLAB's
+  unRAR, whose licence does not allow GPL software to include it.
 
 ## [0.4.6] - 2026-12-08
 

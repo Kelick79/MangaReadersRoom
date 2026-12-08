@@ -137,7 +137,7 @@ footer a{color:var(--ink)}
     <div class="hero-top">
       <div>
         <h1>A quiet, fast reading room for manga, comics and novels.</h1>
-        <p class="lead">Open a folder of images, a ZIP, a PDF or a text novel. Manga Readers Room shows Japanese manga as right-to-left two-page spreads, keeps your viewing taste for each series, and remembers your page every time you turn it.</p>
+        <p class="lead">Open a folder of images, a ZIP, RAR or 7z archive, a picture EPUB, a PDF or a text novel. Manga Readers Room shows Japanese manga as right-to-left two-page spreads, keeps your viewing taste for each series, and remembers your page every time you turn it.</p>
       </div>
       <div class="side">
         <p>For Windows 10 and 11 (64-bit). An installer or a portable zip, about 11 MB, with nothing else to install.</p>
@@ -157,7 +157,7 @@ footer a{color:var(--ink)}
 
 <div class="obi">
   <div class="wrap">
-    <div><b>Images, ZIP, PDF, TXT</b><small>One reader for scans, comics and novels</small></div>
+    <div><b>Images, ZIP, RAR, 7z, EPUB, PDF, TXT</b><small>One reader for scans, comics and novels</small></div>
     <div><b>Right-to-left spreads</b><small>Cover alone, pages paired as printed</small></div>
     <div><b>Saved on every page</b><small>About a second after each turn</small></div>
     <div><b>Nothing extra to install</b><small>No .NET, no WebView2, no VC++</small></div>
@@ -202,8 +202,9 @@ footer a{color:var(--ink)}
       <div class="win"><img src="images/reader-bars.webp" width="1440" height="900" alt="The reader with its top bar showing the title, page count, Single or Two pages, reading direction, Swap pairs and the View menu, and a page slider at the bottom." loading="lazy"></div>
     </div>
     <div class="formats">
-      <div class="fmt"><b>Image folders</b><p>JPEG, PNG, WebP, GIF and BMP, sorted the natural way (2 before 10).</p></div>
-      <div class="fmt"><b>ZIP / CBZ</b><p>Read straight from the archive. A ZIP holding one folder per volume becomes a series.</p></div>
+      <div class="fmt"><b>Image folders</b><p>JPEG, PNG, WebP, AVIF, JPEG XL, GIF and BMP, sorted the natural way (2 before 10).</p></div>
+      <div class="fmt"><b>ZIP, RAR, 7z</b><p>CBZ, CBR and CB7 too, RAR 5 included. Read straight from the archive, never unpacked. Japanese and Korean file names in old archives come out right. One folder per volume becomes a series.</p></div>
+      <div class="fmt"><b>Picture EPUB</b><p>Fixed-layout manga and comic EPUBs, in their page order and reading direction.</p></div>
       <div class="fmt"><b>PDF</b><p>Scanned pages at their original quality. Text, vector and other pages are drawn by pdfium, the engine in Chrome.</p></div>
       <div class="fmt"><b>TXT novels</b><p>UTF-8, UTF-16, Korean CP949 and Japanese Shift-JIS are detected for you.</p></div>
       <div class="fmt"><b>Webtoons</b><p>Books of tall strips open in Scroll view: one continuous column, no gaps, no spreads.</p></div>
@@ -381,9 +382,10 @@ footer a{color:var(--ink)}
     <div class="soon">
       <h3>Not there yet</h3>
       <ul>
-        <li>RAR, CBR, 7z and EPUB files are planned, not supported today.</li>
-        <li>A reading history view is planned.</li>
-        <li>PDF text is shown as pages; it does not reflow like a TXT novel.</li>
+        <li>Automatic two-page pairing (cover and insert offsets), automatic margin cropping, levels adjustment and upscaling for low-resolution scans are planned.</li>
+        <li>A reading history view and one-file backup of your library are planned.</li>
+        <li>Text EPUBs, vertical Japanese text for novels and reflowing PDF text are planned; PDF text shows as pages today.</li>
+        <li>DRM-protected EPUBs, password-protected archives and RAR files split into parts do not open.</li>
       </ul>
     </div>
     <div class="end" style="margin-top:48px">

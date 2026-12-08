@@ -1129,7 +1129,8 @@ impl App {
                     .add_filter(
                         t("dlg.books"),
                         &[
-                            "zip", "cbz", "pdf", "txt", "jpg", "jpeg", "png", "webp", "gif", "bmp",
+                            "zip", "cbz", "rar", "cbr", "7z", "cb7", "epub", "pdf", "txt", "jpg",
+                            "jpeg", "png", "webp", "gif", "bmp", "avif", "jxl",
                         ],
                     )
                     .pick_file()

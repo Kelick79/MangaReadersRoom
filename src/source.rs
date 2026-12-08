@@ -1,15 +1,18 @@
-//! Page sources: an image folder or a ZIP/CBZ archive.
+//! Page sources: an image folder or an archive (ZIP/CBZ, RAR/CBR, 7z/CB7, picture EPUB).
 //!
 //! A source only hands out encoded bytes; decoding happens on worker threads.
 //! PDF is another `PageSource` (see `crate::pdf`), so the viewer core does not change.
 
 use std::fs::File;
-use std::io::{self, BufReader, Read};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
-pub const IMAGE_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp", "gif", "bmp"];
-pub const ARCHIVE_EXTS: &[&str] = &["zip", "cbz"];
+pub use crate::archive::ArchiveSource;
+
+pub const IMAGE_EXTS: &[&str] = &[
+    "jpg", "jpeg", "jpe", "jfif", "png", "webp", "gif", "bmp", "avif", "jxl",
+];
+pub const ARCHIVE_EXTS: &[&str] = &["zip", "cbz", "rar", "cbr", "7z", "cb7", "epub"];
 pub const PDF_EXTS: &[&str] = &["pdf"];
 
 pub fn has_ext(name: &str, exts: &[&str]) -> bool {
@@ -62,7 +65,10 @@ pub fn open(path: &Path) -> io::Result<(Box<dyn PageSource>, usize)> {
     if !path.exists()
         && let Some((archive, inner)) = split_archive_path(path)
     {
-        return Ok((Box::new(ZipSource::open_volume(&archive, &inner, path)?), 0));
+        return Ok((
+            Box::new(ArchiveSource::open_volume(&archive, &inner, path)?),
+            0,
+        ));
     }
     if path.is_dir() {
         return Ok((Box::new(FolderSource::open(path)?), 0));
@@ -72,7 +78,7 @@ pub fn open(path: &Path) -> io::Result<(Box<dyn PageSource>, usize)> {
         .and_then(|n| n.to_str())
         .unwrap_or_default();
     if has_ext(name, ARCHIVE_EXTS) {
-        return Ok((Box::new(ZipSource::open(path)?), 0));
+        return Ok((Box::new(ArchiveSource::open(path)?), 0));
     }
     if has_ext(name, PDF_EXTS) {
         return Ok((Box::new(crate::pdf::PdfSource::open(path)?), 0));
@@ -116,16 +122,7 @@ pub fn split_archive_path(path: &Path) -> Option<(PathBuf, String)> {
 /// pages are unpacked). Empty when the archive is one book: pages at the top, or only
 /// one folder. A single folder wrapping everything ("Title/01/…") is looked through.
 pub fn archive_volumes(path: &Path) -> io::Result<Vec<String>> {
-    let archive =
-        zip::ZipArchive::new(BufReader::new(File::open(path)?)).map_err(io::Error::other)?;
-    let names: Vec<String> = (0..archive.len())
-        .filter_map(|i| archive.name_for_index(i)?.ok().map(|n| n.to_string()))
-        .filter(|n| {
-            let base = n.rsplit('/').next().unwrap_or(n);
-            !n.starts_with("__MACOSX") && !base.starts_with('.') && has_ext(base, IMAGE_EXTS)
-        })
-        .collect();
-    Ok(volume_folders(&names))
+    Ok(volume_folders(&crate::archive::page_names(path)?))
 }
 
 fn volume_folders(images: &[String]) -> Vec<String> {
@@ -219,124 +216,6 @@ impl PageSource for FolderSource {
 
 // ---------------------------------------------------------------------------------------
 
-type Archive = zip::ZipArchive<BufReader<File>>;
-
-pub struct ZipSource {
-    path: PathBuf,
-    /// The book's identity: the archive, or "archive/folder" for a volume inside it.
-    id: PathBuf,
-    /// Sorted page names and their index inside the archive.
-    pages: Vec<(String, usize)>,
-    /// `ZipArchive` needs `&mut` to read, so each worker thread checks one out of this
-    /// pool instead of serialising all reads (and decompression) behind one lock.
-    pool: Mutex<Vec<Archive>>,
-}
-
-impl ZipSource {
-    pub fn open(path: &Path) -> io::Result<Self> {
-        Self::open_inner(path, None, path)
-    }
-
-    /// Only the pages under `folder` (a volume folder inside the archive).
-    pub fn open_volume(path: &Path, folder: &str, id: &Path) -> io::Result<Self> {
-        let src = Self::open_inner(path, Some(folder), id)?;
-        if src.pages.is_empty() {
-            return Err(io::Error::new(io::ErrorKind::NotFound, folder.to_string()));
-        }
-        Ok(src)
-    }
-
-    fn open_inner(path: &Path, folder: Option<&str>, id: &Path) -> io::Result<Self> {
-        let archive = Self::open_archive(path)?;
-        let prefix = folder.map(|f| format!("{}/", f.trim_end_matches('/')));
-        let mut names: Vec<(String, usize)> = (0..archive.len())
-            .filter_map(|i| {
-                let name = archive.name_for_index(i)?.ok()?.to_string();
-                let base = name.rsplit('/').next().unwrap_or(&name);
-                let ok = !name.ends_with('/')
-                    && !name.starts_with("__MACOSX")
-                    && !base.starts_with('.')
-                    && has_ext(base, IMAGE_EXTS)
-                    && prefix.as_ref().is_none_or(|p| name.starts_with(p.as_str()));
-                ok.then_some((name, i))
-            })
-            .collect();
-        names.sort_by(|a, b| natord::compare_ignore_case(&a.0, &b.0));
-        Ok(Self {
-            path: path.to_path_buf(),
-            id: id.to_path_buf(),
-            pages: names,
-            pool: Mutex::new(vec![archive]),
-        })
-    }
-
-    fn open_archive(path: &Path) -> io::Result<Archive> {
-        zip::ZipArchive::new(BufReader::new(File::open(path)?)).map_err(io::Error::other)
-    }
-
-    fn with_archive<T>(&self, f: impl FnOnce(&mut Archive) -> io::Result<T>) -> io::Result<T> {
-        let taken = self.pool.lock().unwrap().pop();
-        let mut archive = match taken {
-            Some(a) => a,
-            None => Self::open_archive(&self.path)?,
-        };
-        let out = f(&mut archive);
-        self.pool.lock().unwrap().push(archive);
-        out
-    }
-}
-
-impl PageSource for ZipSource {
-    fn id(&self) -> &Path {
-        &self.id
-    }
-    fn title(&self) -> String {
-        if self.id != self.path {
-            let archive = self
-                .path
-                .file_stem()
-                .map(|n| n.to_string_lossy().into_owned());
-            let folder = self
-                .id
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned());
-            return format!(
-                "{} · {}",
-                archive.unwrap_or_default(),
-                folder.unwrap_or_default()
-            );
-        }
-        self.path
-            .file_stem()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default()
-    }
-    fn len(&self) -> usize {
-        self.pages.len()
-    }
-    fn page_name(&self, i: usize) -> &str {
-        &self.pages[i].0
-    }
-    fn read(&self, i: usize) -> io::Result<Vec<u8>> {
-        let idx = self.pages[i].1;
-        self.with_archive(|a| {
-            let mut f = a.by_index(idx).map_err(io::Error::other)?;
-            let mut buf = Vec::with_capacity(f.size() as usize);
-            f.read_to_end(&mut buf)?;
-            Ok(buf)
-        })
-    }
-    fn read_head(&self, i: usize, max: usize) -> io::Result<Vec<u8>> {
-        let idx = self.pages[i].1;
-        self.with_archive(|a| {
-            let f = a.by_index(idx).map_err(io::Error::other)?;
-            let mut buf = Vec::with_capacity(max);
-            f.take(max as u64).read_to_end(&mut buf)?;
-            Ok(buf)
-        })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -402,7 +281,7 @@ mod tests {
             }
             w.finish().unwrap();
         }
-        let src = ZipSource::open(&path).unwrap();
+        let src = ArchiveSource::open(&path).unwrap();
         assert_eq!(src.len(), 2);
         assert_eq!(src.page_name(0), "c/2.png");
         assert_eq!(src.read(1).unwrap(), b"c/10.png");

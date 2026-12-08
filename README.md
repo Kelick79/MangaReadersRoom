@@ -4,8 +4,8 @@
 
 By **Kelick - Directed by Human**
 
-Manga Readers Room is a light Windows reader for image folders, ZIP / CBZ
-archives, PDFs and text novels. Japanese right-to-left two-page spreads are done
+Manga Readers Room is a light Windows reader for image folders, ZIP / CBZ,
+RAR / CBR and 7z / CB7 archives, picture EPUBs, PDFs and text novels. Japanese right-to-left two-page spreads are done
 right, your viewing settings follow each series, and your reading position
 is saved on every page. Nothing extra to install, nothing left behind.
 
@@ -79,8 +79,14 @@ is saved on every page. Nothing extra to install, nothing left behind.
   connection test in Settings; point to it by hand if it lives somewhere unusual) picks among database results, never invents
   them. Only series names are sent. Japanese series open right-to-left
   automatically.
-- **Archives of volumes**: a ZIP holding one folder per volume becomes a
-  series of volumes.
+- **Archives**: ZIP/CBZ, RAR/CBR (RAR 4 and 5) and 7z/CB7 are read in place,
+  never unpacked to disk; the first page of a solid archive shows without
+  waiting for the rest. Japanese and Korean file names in old ZIPs and RARs
+  (Shift-JIS, CP949) come out right. An archive holding one folder per volume
+  becomes a series of volumes.
+- **Picture EPUBs** (fixed-layout manga and comics) open in their page order and
+  reading direction. Text EPUBs and DRM-protected ones are not supported.
+- **Pages** in JPEG, PNG, WebP, AVIF, JPEG XL, GIF or BMP.
 - **Calm screen**: reading bars stay hidden until you move the mouse to the
   top or bottom edge (Tab pins them). Right-click a page for the view menu.
 

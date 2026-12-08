@@ -257,7 +257,19 @@ fn scan_sizes<T>(
     }
 }
 
+/// Teaches the `image` crate the formats it has no built-in decoder for here: AVIF
+/// (pure-Rust AV1 from `imgalifier-avif`) and JPEG XL (`jxl-oxide`). Cheap after the
+/// first call.
+pub fn ensure_formats() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        imgalifier_avif::register_decoding_hooks();
+        jxl_oxide::integration::register_image_decoding_hook();
+    });
+}
+
 fn probe_size(src: &dyn PageSource, index: usize) -> Option<(u32, u32)> {
+    ensure_formats();
     let dims = |bytes: Vec<u8>| {
         image::ImageReader::new(Cursor::new(bytes))
             .with_guessed_format()
@@ -284,6 +296,7 @@ enum Raw {
 }
 
 pub fn decode_with_mips(bytes: &[u8], max_dim: u32) -> Result<((u32, u32), Vec<Level>), String> {
+    ensure_formats();
     let raw = match decode_jpeg(bytes) {
         Some(raw) => raw,
         None => decode_any(bytes)?,
