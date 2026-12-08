@@ -11,6 +11,7 @@ mod ui_kit;
 use eframe::egui;
 
 fn main() -> eframe::Result {
+    let started = std::time::Instant::now();
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
     let initial = std::env::args_os().nth(1).map(std::path::PathBuf::from);
 
@@ -33,6 +34,6 @@ fn main() -> eframe::Result {
         // internal id (window class, eframe storage): keep it, the title above is what shows
         "MangaReadersRoom",
         options,
-        Box::new(move |cc| Ok(Box::new(app::App::new(cc, initial)?))),
+        Box::new(move |cc| Ok(Box::new(app::App::new(cc, initial, started)?))),
     )
 }

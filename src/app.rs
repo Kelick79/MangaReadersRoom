@@ -72,7 +72,7 @@ enum PanTo {
 
 pub struct App {
     rs: egui_wgpu::RenderState,
-    decoder: Decoder,
+    decoder: Decoder<gpu::GpuPage>,
     store: Store,
     book: Option<Book>,
     text: Option<TextBook>,
@@ -110,6 +110,10 @@ pub struct App {
     pointer_moved: Instant,
     /// Book information lookups (AI Smart 도서 정보).
     meta: meta_glue::MetaRun,
+    /// When the process started, until the first frame has been drawn (for the log).
+    started: Option<Instant>,
+    /// A page turn whose spread is not on screen yet (for the log).
+    turn_wait: Option<Instant>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -122,14 +126,36 @@ impl App {
     pub fn new(
         cc: &eframe::CreationContext<'_>,
         initial: Option<PathBuf>,
+        started: Instant,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        // `RUST_LOG=perf=debug` prints where a start, a page upload or a slow frame went
+        log::debug!(target: "perf", "start: window and GPU ready at {:.1?}", started.elapsed());
+        let t0 = Instant::now();
         let rs = cc.wgpu_render_state.clone().ok_or(t("err.no_gpu"))?;
-        PageRenderer::install(&rs);
+        let uploader = PageRenderer::install(&rs);
         text_view::install_ui_fonts(&cc.egui_ctx);
         let max_dim = rs.device.limits().max_texture_dimension_2d;
         let ctx = cc.egui_ctx.clone();
-        let decoder = Decoder::new(max_dim, move || ctx.request_repaint());
+        let decoder = Decoder::new(
+            max_dim,
+            move || ctx.request_repaint(),
+            move |page| {
+                let t = Instant::now();
+                let gpu = uploader.upload(&page);
+                log::debug!(
+                    target: "perf",
+                    "upload: page {} ({:.1} MB) {:.1?} on its decoder thread",
+                    page.index + 1,
+                    page.byte_size() as f64 / 1048576.0,
+                    t.elapsed()
+                );
+                gpu
+            },
+        );
+        log::debug!(target: "perf", "start: renderer, fonts, decoder {:.1?}", t0.elapsed());
+        let t0 = Instant::now();
         let store = Store::load();
+        log::debug!(target: "perf", "start: library loaded {:.1?} ({} books)", t0.elapsed(), store.entries.len());
         let mut bg = Background::new(&cc.egui_ctx);
         if !store.roots.is_empty() {
             bg.rescan(&cc.egui_ctx, &store);
@@ -178,6 +204,8 @@ impl App {
             show_help: false,
             pointer_moved: Instant::now(),
             meta: Default::default(),
+            started: Some(started),
+            turn_wait: None,
         };
         app.meta_start(&cc.egui_ctx);
         if let Some(p) = initial {
@@ -357,19 +385,24 @@ impl App {
                     book.sizes[index] = Some(size);
                     relayout = true;
                 }
-                Event::Decoded(page) if page.generation == book.generation => {
-                    if book.sizes[page.index].is_none() {
-                        book.sizes[page.index] = Some(page.orig_size);
+                Event::Decoded {
+                    generation,
+                    index,
+                    orig_size,
+                    page,
+                } if generation == book.generation => {
+                    if book.sizes[index].is_none() {
+                        book.sizes[index] = Some(orig_size);
                         relayout = true;
                     }
-                    let (device, queue) = (self.rs.device.clone(), self.rs.queue.clone());
                     self.rs
                         .renderer
                         .write()
                         .callback_resources
                         .get_mut::<PageRenderer>()
                         .unwrap()
-                        .upload(&device, &queue, &page);
+                        .pages
+                        .insert(index, page);
                 }
                 Event::Failed {
                     generation,
@@ -461,6 +494,7 @@ impl App {
             self.dirty = true;
             self.next_armed = None;
             self.turned_at = Some(Instant::now());
+            self.turn_wait = Some(Instant::now());
             self.last_turn = Instant::now();
         } else if delta > 0 {
             self.past_last_page();
@@ -1554,6 +1588,11 @@ impl App {
         let mut rects = Vec::new();
         let renderer = self.rs.renderer.read();
         let pr = renderer.callback_resources.get::<PageRenderer>().unwrap();
+        if slots.iter().all(|(p, _)| pr.pages.contains_key(p))
+            && let Some(t) = self.turn_wait.take()
+        {
+            log::debug!(target: "perf", "turn: page {} on screen {:.1?} after the last turn", book.page + 1, t.elapsed());
+        }
         for (p, a) in &slots {
             let w = h * a;
             let rect = Rect::from_min_max(
@@ -2050,6 +2089,7 @@ enum Action {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        let frame_start = Instant::now();
         self.pump_events();
         if self.view == View::Library {
             self.handle_library_input(&ctx);
@@ -2108,6 +2148,13 @@ impl eframe::App for App {
         }
         if let Some(t) = self.turned_at.take() {
             log::debug!("page turn handled in {:?}", t.elapsed());
+        }
+        if let Some(s) = self.started.take() {
+            log::debug!(target: "perf", "start: first frame built at {:.1?}", s.elapsed());
+        }
+        let frame = frame_start.elapsed();
+        if frame > Duration::from_millis(12) {
+            log::debug!(target: "perf", "slow frame: {frame:.1?}");
         }
     }
 
