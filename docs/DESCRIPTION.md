@@ -7,6 +7,7 @@ release adds or changes something a reader would notice.
 - **Name:** Manga Readers Room (written with spaces; `MangaReadersRoom` stays only as the
   internal id: exe, data folder, repository, Store identity)
 - **Publisher / author:** Kelick - Directed by Human
+- **Website:** https://kelick79.github.io/MangaReadersRoom/ (the feature tour, `docs/index.html`, served by GitHub Pages from `main` → `/docs`)
 - **Category (Store):** Books & reference
 - **Last updated for:** v0.4.1
 
