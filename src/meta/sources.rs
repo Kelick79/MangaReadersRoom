@@ -1,4 +1,5 @@
-//! The free, keyless sources: AniList (GraphQL), MangaUpdates (REST) and Open Library.
+//! The free, keyless sources: AniList (GraphQL), MangaUpdates (REST), Open Library, and
+//! Wikipedia + Wikidata for novels and general books.
 //!
 //! Each is called at a polite pace (well under its published limit) with a User-Agent
 //! that names the app. Parsing is kept apart from the network so it can be tested on
@@ -33,6 +34,8 @@ fn interval(source: &str) -> Duration {
         "anilist" => Duration::from_millis(2400),
         "mangaupdates" => Duration::from_millis(1000),
         "openlibrary" => Duration::from_millis(1000),
+        // Wikimedia asks for serial, unhurried requests with a descriptive User-Agent
+        "wikipedia" | "wikidata" => Duration::from_millis(1000),
         _ => Duration::from_millis(1000),
     }
 }
@@ -239,6 +242,7 @@ pub fn parse_anilist(v: &Value) -> Vec<Candidate> {
                 publishers: Vec::new(),
                 description: m.get("description").and_then(Value::as_str).and_then(clean_description),
                 detailed: true,
+                ..Default::default()
             })
         })
         .collect()
@@ -557,9 +561,430 @@ pub fn parse_openlibrary(v: &Value) -> Vec<Candidate> {
         .collect()
 }
 
+// ------------------------------------------------------------------ Wikipedia + Wikidata
+
+/// The Wikipedia to search for a name: the one of its script, and for Latin names the
+/// reader's language when it uses Latin letters (else English).
+pub fn wiki_for(q: &str) -> &'static str {
+    use super::query::Lang;
+    match Lang::of(q) {
+        Lang::Korean => "ko",
+        Lang::Japanese => "ja",
+        Lang::Chinese => "zh",
+        Lang::Latin => match ui_wiki() {
+            l @ ("es" | "pt" | "fr" | "de") => l,
+            _ => "en",
+        },
+    }
+}
+
+/// The Wikipedia in the reader's UI language (for labels and the synopsis).
+pub fn ui_wiki() -> &'static str {
+    match crate::i18n::current().code {
+        "ko" => "ko",
+        "ja" => "ja",
+        "zh-Hans" | "zh-Hant" => "zh",
+        "es" => "es",
+        "pt-BR" => "pt",
+        "fr" => "fr",
+        "de" => "de",
+        "ru" => "ru",
+        _ => "en",
+    }
+}
+
+/// What a Wikidata item has to be an instance of (P31) to count as a book or a series of
+/// them. Checked directly, without walking subclasses, to keep it to three requests.
+const BOOK_CLASSES: &[(u64, &str)] = &[
+    (8261, "Novel"),          // novel
+    (7725634, "Novel"),       // literary work
+    (47461344, "Novel"),      // written work
+    (571, "Novel"),           // book
+    (277759, "Novel"),        // book series
+    (1667921, "Novel"),       // novel series
+    (49084, "Novel"),         // short story
+    (1279564, "Novel"),       // short story collection
+    (747381, "Light Novel"),  // light novel
+    (104213567, "Light Novel"), // light novel series
+    (21198342, "Manga"),      // manga series
+    (8274, "Manga"),          // manga
+    (74262765, "Manhwa"),     // webtoon series
+    (196600, "Novel"),        // media franchise (e.g. a book series' umbrella item)
+];
+
+fn qid(v: &Value) -> Option<u64> {
+    v.get("mainsnak")?
+        .get("datavalue")?
+        .get("value")?
+        .get("numeric-id")?
+        .as_u64()
+}
+
+fn claims<'a>(e: &'a Value, prop: &str) -> impl Iterator<Item = &'a Value> {
+    e.get("claims")
+        .and_then(|c| c.get(prop))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+}
+
+fn label(e: &Value, langs: &[&str]) -> Option<String> {
+    langs.iter().find_map(|l| {
+        e.get("labels")?
+            .get(*l)?
+            .get("value")
+            .and_then(s)
+    })
+}
+
+/// "1Q84 (소설)" → "1Q84".
+fn strip_disambig(t: &str) -> String {
+    match t.rfind(" (") {
+        Some(i) if t.ends_with(')') => t[..i].to_string(),
+        _ => t.to_string(),
+    }
+}
+
+fn country_code(q: u64) -> Option<&'static str> {
+    Some(match q {
+        17 => "JP",
+        884 => "KR",
+        148 => "CN",
+        865 => "TW",
+        8646 => "HK",
+        30 => "US",
+        145 | 21 | 22 => "GB",
+        142 => "FR",
+        183 => "DE",
+        16 => "CA",
+        408 => "AU",
+        38 => "IT",
+        29 => "ES",
+        159 => "RU",
+        _ => return None,
+    })
+}
+
+/// A Wikidata genre's English label, reduced to a word the tag table knows
+/// ("fantasy literature" → "fantasy").
+fn genre_word(label: &str) -> Option<&'static str> {
+    let l = label.to_lowercase();
+    [
+        ("science fiction", "science fiction"),
+        ("fantasy", "fantasy"),
+        ("mystery", "mystery"),
+        ("detective", "mystery"),
+        ("crime", "crime"),
+        ("thriller", "thriller"),
+        ("horror", "horror"),
+        ("romance", "romance"),
+        ("historical", "historical"),
+        ("comedy", "comedy"),
+        ("humor", "comedy"),
+        ("drama", "drama"),
+        ("adventure", "adventure"),
+        ("psychological", "psychological"),
+        ("war ", "war"),
+        ("isekai", "isekai"),
+        ("slice of life", "slice of life"),
+        ("supernatural", "supernatural"),
+        ("martial arts", "martial arts"),
+        ("wuxia", "wuxia"),
+    ]
+    .iter()
+    .find(|(k, _)| l.contains(k) || l == k.trim())
+    .map(|(_, w)| *w)
+}
+
+/// Search one Wikipedia for the name, then read the matching Wikidata items: titles in
+/// several languages, authors, genres, first publication, country and the articles
+/// (for the synopsis later). Three requests.
+pub fn wikidata_search(q: &str) -> Result<Vec<Candidate>, NetError> {
+    let wiki = wiki_for(q);
+    let pages = call("wikipedia", || {
+        agent()
+            .get(format!("https://{wiki}.wikipedia.org/w/api.php"))
+            .query("action", "query")
+            .query("format", "json")
+            .query("formatversion", "2")
+            .query("generator", "search")
+            .query("gsrsearch", q)
+            .query("gsrlimit", "6")
+            .query("gsrnamespace", "0")
+            .query("prop", "pageprops")
+            .query("ppprop", "wikibase_item")
+            .call()
+    })?;
+    let mut found: Vec<(u64, String, u64)> = pages
+        .get("query")
+        .and_then(|q| q.get("pages"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|p| {
+            let item = p.get("pageprops")?.get("wikibase_item")?.as_str()?;
+            let id: u64 = item.trim_start_matches('Q').parse().ok()?;
+            let title = p.get("title").and_then(s)?;
+            let index = p.get("index").and_then(Value::as_u64).unwrap_or(99);
+            Some((index, title, id))
+        })
+        .collect();
+    if found.is_empty() {
+        return Ok(Vec::new());
+    }
+    found.sort();
+    let ids: Vec<String> = found.iter().map(|f| format!("Q{}", f.2)).collect();
+    let ui = ui_wiki();
+    let mut ls: Vec<&str> = Vec::new();
+    for l in [ui, "en", "ko", "ja", wiki] {
+        if !ls.contains(&l) {
+            ls.push(l);
+        }
+    }
+    let langs = ls.join("|");
+    let sites = ls.iter().map(|l| format!("{l}wiki")).collect::<Vec<_>>().join("|");
+    let ents = call("wikidata", || {
+        agent()
+            .get("https://www.wikidata.org/w/api.php")
+            .query("action", "wbgetentities")
+            .query("format", "json")
+            .query("ids", ids.join("|"))
+            .query("props", "labels|aliases|claims|sitelinks")
+            .query("languages", &langs)
+            .query("sitefilter", &sites)
+            .call()
+    })?;
+    let mut cands = parse_wikidata(&ents, &found, wiki, ui);
+    // names of the authors, genres and publishers, in one more request
+    let mut refs: Vec<u64> = Vec::new();
+    for c in &cands {
+        for r in c.wd_refs.iter() {
+            if !refs.contains(r) && refs.len() < 50 {
+                refs.push(*r);
+            }
+        }
+    }
+    if !refs.is_empty() {
+        let ids: Vec<String> = refs.iter().map(|r| format!("Q{r}")).collect();
+        let langs = format!("{ui}|en");
+        if let Ok(names) = call("wikidata", || {
+            agent()
+                .get("https://www.wikidata.org/w/api.php")
+                .query("action", "wbgetentities")
+                .query("format", "json")
+                .query("ids", ids.join("|"))
+                .query("props", "labels")
+                .query("languages", &langs)
+                .call()
+        }) {
+            fill_wikidata_names(&mut cands, &names, ui);
+        }
+    }
+    for c in &mut cands {
+        c.wd_refs.clear();
+    }
+    Ok(cands)
+}
+
+/// Items that are books (or series of them), in the search's order. Authors, genres and
+/// publishers are left as ids in `wd_refs` (with placeholders) for [`fill_wikidata_names`].
+pub fn parse_wikidata(v: &Value, found: &[(u64, String, u64)], wiki: &str, ui: &str) -> Vec<Candidate> {
+    let Some(ents) = v.get("entities") else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (_, page_title, id) in found {
+        let Some(e) = ents.get(format!("Q{id}")) else {
+            continue;
+        };
+        let Some(format) = claims(e, "P31")
+            .filter_map(qid)
+            .find_map(|c| BOOK_CLASSES.iter().find(|b| b.0 == c).map(|b| b.1))
+        else {
+            continue;
+        };
+        let mut titles: Vec<String> = Vec::new();
+        let mut add = |t: Option<String>| {
+            if let Some(t) = t {
+                let k = crate::naming::compact(&t);
+                if !k.is_empty() && !titles.iter().any(|x| crate::naming::compact(x) == k) {
+                    titles.push(t);
+                }
+            }
+        };
+        add(label(e, &[ui]));
+        add(Some(strip_disambig(page_title)));
+        // the title in its own language (P1476)
+        for c in claims(e, "P1476") {
+            add(c
+                .get("mainsnak")
+                .and_then(|m| m.get("datavalue"))
+                .and_then(|d| d.get("value"))
+                .and_then(|v| v.get("text"))
+                .and_then(s));
+        }
+        for l in ["en", "ja", "ko", wiki] {
+            add(label(e, &[l]));
+        }
+        for l in [ui, "en"] {
+            for a in e
+                .get("aliases")
+                .and_then(|a| a.get(l))
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .take(3)
+            {
+                add(a.get("value").and_then(s));
+            }
+        }
+        let year = claims(e, "P577")
+            .filter_map(|c| {
+                let t = c.get("mainsnak")?.get("datavalue")?.get("value")?.get("time")?.as_str()?;
+                t.trim_start_matches('+').get(..4)?.parse::<u32>().ok()
+            })
+            .min();
+        let country = claims(e, "P495")
+            .filter_map(qid)
+            .find_map(country_code)
+            .map(String::from);
+        let mut refs: Vec<u64> = Vec::new();
+        let authors: Vec<u64> = claims(e, "P50").filter_map(qid).take(3).collect();
+        let genres: Vec<u64> = claims(e, "P136").filter_map(qid).take(6).collect();
+        let pubs: Vec<u64> = claims(e, "P123").filter_map(qid).take(2).collect();
+        refs.extend(&authors);
+        refs.extend(&genres);
+        refs.extend(&pubs);
+        let mut wiki_pages: Vec<(String, String)> = Vec::new();
+        for l in [ui, "en", wiki] {
+            if let Some(t) = e
+                .get("sitelinks")
+                .and_then(|x| x.get(format!("{l}wiki")))
+                .and_then(|x| x.get("title"))
+                .and_then(s)
+                && !wiki_pages.iter().any(|w| w.0 == l)
+            {
+                wiki_pages.push((l.to_string(), t));
+            }
+        }
+        out.push(Candidate {
+            source: "wikidata".into(),
+            id: *id,
+            titles,
+            year,
+            authors: authors.iter().map(|a| format!("Q{a}")).collect(),
+            format: format.into(),
+            country,
+            url: format!("https://www.wikidata.org/wiki/Q{id}"),
+            genres: genres.iter().map(|g| format!("Q{g}")).collect(),
+            publishers: pubs.iter().map(|p| format!("Q{p}")).collect(),
+            detailed: true,
+            wiki: wiki_pages,
+            wd_refs: refs,
+            ..Default::default()
+        });
+    }
+    out
+}
+
+/// Replace the `Q…` placeholders with names: authors and publishers in the reader's
+/// language (else English), genres as words the tag table knows.
+pub fn fill_wikidata_names(cands: &mut [Candidate], v: &Value, ui: &str) {
+    let ents = v.get("entities");
+    let name = |q: &str, langs: &[&str]| ents.and_then(|e| e.get(q)).and_then(|e| label(e, langs));
+    for c in cands {
+        c.authors = c.authors.iter().filter_map(|a| name(a, &[ui, "en"])).collect();
+        c.publishers = c.publishers.iter().filter_map(|p| name(p, &[ui, "en"])).collect();
+        let mut g: Vec<String> = Vec::new();
+        for id in &c.genres {
+            if let Some(w) = name(id, &["en"]).and_then(|l| genre_word(&l))
+                && !g.iter().any(|x| x == w)
+            {
+                g.push(w.to_string());
+            }
+        }
+        c.genres = g;
+    }
+}
+
+/// The lead section of a Wikipedia article, as plain text.
+pub fn wikipedia_intro(lang: &str, title: &str) -> Result<Option<String>, NetError> {
+    let v = call("wikipedia", || {
+        agent()
+            .get(format!("https://{lang}.wikipedia.org/w/api.php"))
+            .query("action", "query")
+            .query("format", "json")
+            .query("formatversion", "2")
+            .query("prop", "extracts")
+            .query("exintro", "1")
+            .query("explaintext", "1")
+            .query("redirects", "1")
+            .query("titles", title)
+            .call()
+    })?;
+    Ok(v.get("query")
+        .and_then(|q| q.get("pages"))
+        .and_then(Value::as_array)
+        .and_then(|p| p.first())
+        .and_then(|p| p.get("extract"))
+        .and_then(Value::as_str)
+        .and_then(clean_description))
+}
+
+/// The synopsis of a Wikidata candidate: its article in the reader's language, else
+/// English, else the one it was found in. Returns (text, "Wikipedia", page url).
+pub fn wiki_synopsis(c: &Candidate) -> Option<(String, String)> {
+    for (lang, title) in &c.wiki {
+        if let Ok(Some(t)) = wikipedia_intro(lang, title) {
+            let url = format!(
+                "https://{lang}.wikipedia.org/wiki/{}",
+                title.replace(' ', "_")
+            );
+            return Some((t, url));
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An invented novel in the shape Wikidata's wbgetentities returns.
+    #[test]
+    fn wikidata_items_become_candidates() {
+        let v: Value = serde_json::from_str(include_str!("testdata/wikidata.json")).unwrap();
+        let found = vec![
+            (1, "등불 아래의 서고 (소설)".to_string(), 900001),
+            (2, "등불 아래의 서고 (영화)".to_string(), 900002),
+        ];
+        let mut c = parse_wikidata(&v, &found, "ko", "ko");
+        assert_eq!(c.len(), 1, "the film is not a book");
+        let x = &c[0];
+        assert_eq!(x.source, "wikidata");
+        assert_eq!(x.titles[0], "등불 아래의 서고");
+        assert!(x.titles.iter().any(|t| t == "灯の下の書庫"));
+        assert!(x.titles.iter().any(|t| t == "The Archive Under the Lamp"));
+        assert_eq!(x.year, Some(1998));
+        assert_eq!(x.country.as_deref(), Some("JP"));
+        assert_eq!(x.format, "Novel");
+        assert_eq!(x.wiki[0], ("ko".to_string(), "등불 아래의 서고 (소설)".to_string()));
+        let names: Value = serde_json::from_str(
+            r#"{"entities":{"Q900010":{"labels":{"ko":{"value":"가상의 작가"},"en":{"value":"Imaginary Author"}}},
+                "Q900011":{"labels":{"en":{"value":"fantasy literature"}}},
+                "Q900012":{"labels":{"en":{"value":"mystery novel"}}}}}"#,
+        )
+        .unwrap();
+        fill_wikidata_names(&mut c, &names, "ko");
+        assert_eq!(c[0].authors, vec!["가상의 작가"]);
+        assert_eq!(c[0].genres, vec!["fantasy", "mystery"]);
+        assert_eq!(
+            super::super::tags::canonical(&c[0].genres, &[]),
+            vec!["fantasy", "mystery"]
+        );
+        // a Korean name without spaces still matches the spaced title
+        assert!(super::super::score::similarity("등불아래의서고", &c[0].titles[0]) >= 0.99);
+    }
 
     #[test]
     fn anilist_response() {

@@ -99,6 +99,12 @@ pub struct Candidate {
     /// thin; the series page has every associated name, the authors and publishers).
     #[serde(default)]
     pub detailed: bool,
+    /// Wikidata: its Wikipedia articles as (language, title), for the synopsis.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wiki: Vec<(String, String)>,
+    /// Wikidata ids still to be named while a search runs (never saved).
+    #[serde(skip)]
+    pub wd_refs: Vec<u64>,
 }
 
 impl Candidate {
@@ -123,6 +129,8 @@ pub struct SeriesMeta {
     pub anilist: Option<u64>,
     #[serde(default)]
     pub mangaupdates: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wikidata: Option<u64>,
     /// Original-language title (e.g. 進撃の巨人), then romaji, then English.
     #[serde(default)]
     pub titles: Vec<String>,
@@ -191,6 +199,7 @@ impl SeriesMeta {
             match c.source.as_str() {
                 "anilist" => m.anilist = Some(c.id),
                 "mangaupdates" => m.mangaupdates = Some(c.id),
+                "wikidata" => m.wikidata = Some(c.id),
                 _ => {}
             }
             if !c.url.is_empty() {
@@ -237,6 +246,8 @@ pub fn source_name(source: &str) -> &'static str {
         "anilist" => "AniList",
         "mangaupdates" => "MangaUpdates",
         "openlibrary" => "Open Library",
+        "wikidata" => "Wikidata",
+        "wikipedia" => "Wikipedia",
         _ => "",
     }
 }
@@ -286,6 +297,9 @@ pub struct MetaPrefs {
     pub daily_ai_calls: u32,
     /// Set a series' reading direction from its country of origin.
     pub auto_direction: bool,
+    /// Where the reader pointed us to the CLI by hand; empty = look for it.
+    pub claude_path: String,
+    pub codex_path: String,
 }
 
 impl Default for MetaPrefs {
@@ -299,11 +313,32 @@ impl Default for MetaPrefs {
             codex_model: CliKind::Codex.default_model().to_string(),
             daily_ai_calls: 10,
             auto_direction: true,
+            claude_path: String::new(),
+            codex_path: String::new(),
         }
     }
 }
 
 impl MetaPrefs {
+    /// Paths chosen by hand, for [`ai::detect`].
+    pub fn cli_paths(&self) -> Vec<(CliKind, std::path::PathBuf)> {
+        [
+            (CliKind::Claude, &self.claude_path),
+            (CliKind::Codex, &self.codex_path),
+        ]
+        .into_iter()
+        .filter(|(_, p)| !p.trim().is_empty())
+        .map(|(k, p)| (k, std::path::PathBuf::from(p.trim())))
+        .collect()
+    }
+
+    pub fn path_mut(&mut self, cli: CliKind) -> &mut String {
+        match cli {
+            CliKind::Claude => &mut self.claude_path,
+            CliKind::Codex => &mut self.codex_path,
+        }
+    }
+
     pub fn model(&self, cli: CliKind) -> &str {
         let m = match cli {
             CliKind::Claude => &self.claude_model,
@@ -352,6 +387,15 @@ pub struct MetaStore {
     /// The CLI whose connection test is running.
     #[serde(skip)]
     pub checking: Option<CliKind>,
+    /// Series the reader is waiting on (searched from the info window), since when.
+    #[serde(skip)]
+    pub searching: HashMap<String, std::time::Instant>,
+    /// (group, message) after a search could not reach any source.
+    #[serde(skip)]
+    pub search_note: Option<(String, String)>,
+    /// When the running connection test started (for the seconds counter).
+    #[serde(skip)]
+    pub checking_since: Option<std::time::Instant>,
     /// The series whose synopsis is being fetched, and being translated.
     #[serde(skip)]
     pub describing: Option<String>,

@@ -11,6 +11,45 @@ version adds features and a patch version polishes them.
 
 Planned next: automatic two-page pairing suggestions, reading history.
 
+## [0.4.5] - 2026-12-08
+
+Ordinary novels found; AI tools found, and quicker.
+
+### Added
+- **Book information for ordinary novels and general books.** Series are
+  now also looked up on Wikipedia and Wikidata (keyless): titles in your
+  language and the original, authors, genres, first publication year and
+  country. The synopsis is the lead of the Wikipedia article in your
+  language (else English), credited as Wikipedia, CC BY-SA 4.0. A Korean
+  name with different spacing still matches.
+- When a name is not found, your AI tool (if on) may only suggest the work's
+  original or English title to search again; every fact still comes from the
+  databases.
+- **Choose file…** on each AI tool card: point to the program file yourself
+  when it is installed somewhere unusual; **Automatic** goes back to looking
+  for it.
+- The connection test counts the seconds while it waits (it gives up after
+  60 s), and for Claude Code splits the result into CLI start-up and model
+  answer time.
+
+### Fixed
+- **"Searching…" no longer waits behind the whole library.** A search or
+  "Find again" from the info window now runs at once on its own, and the
+  spinner shows only that series. After a minute it says quietly that
+  nothing was found yet; when no database can be reached, it says so.
+- **Codex CLI installed with its official Windows installer is found.** The
+  app now also looks in `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin`, reads
+  the current user and system PATH from Windows (so a tool installed while
+  the app was open shows up after **Check again**), and finds Microsoft Store
+  command aliases, Volta, pnpm, Bun, Scoop, WinGet and nvm installs.
+- **AI calls are much quicker.** Claude Code is asked without loading your
+  own settings, hooks, plugins, project files or its long coding prompt, and
+  Codex without its config, rules, saved sessions or long reasoning. Your
+  sign-in is still your own. claude.ai connectors (Notion and the like),
+  memory files and update checks are skipped too. Older CLIs that do not
+  know these options are asked the old way automatically.
+- A stopped or timed-out AI call also stops what the CLI started.
+
 ## [0.4.4] - 2026-12-08
 
 Free software now.

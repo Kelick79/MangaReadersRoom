@@ -33,7 +33,7 @@ pub struct MetaRun {
     dirty_since: Option<Instant>,
     clis: Vec<Cli>,
     detect_rx: Option<Receiver<Vec<Cli>>>,
-    check_rx: Option<Receiver<(CliKind, Result<Duration, String>)>>,
+    check_rx: Option<Receiver<(CliKind, Result<ai::Timing, String>)>>,
     #[allow(clippy::type_complexity)]
     desc_rx: Option<Receiver<(String, Result<Option<(String, &'static str)>, ()>)>>,
     tr_rx: Option<Receiver<(String, String, Result<String, String>)>>,
@@ -47,8 +47,9 @@ impl App {
     pub(super) fn meta_start(&mut self, ctx: &egui::Context) {
         let (tx, rx) = channel();
         let ctx = ctx.clone();
+        let paths = self.store.meta_prefs.cli_paths();
         std::thread::spawn(move || {
-            let _ = tx.send(ai::detect());
+            let _ = tx.send(ai::detect(&paths));
             ctx.request_repaint();
         });
         self.meta.detect_rx = Some(rx);
@@ -83,10 +84,21 @@ impl App {
         {
             let (kind, r) = r;
             self.store.meta.checking = None;
+            self.store.meta.checking_since = None;
             let note = match r {
                 Ok(d) => (
                     true,
-                    tf("meta.ai_ok", &[&format!("{:.1}", d.as_secs_f32())]),
+                    match (d.cli(), d.model) {
+                        (Some(c), Some(m)) => tf(
+                            "meta.ai_ok_split",
+                            &[
+                                &format!("{:.1}", d.total.as_secs_f32()),
+                                &format!("{:.1}", c.as_secs_f32()),
+                                &format!("{:.1}", m.as_secs_f32()),
+                            ],
+                        ),
+                        _ => tf("meta.ai_ok", &[&format!("{:.1}", d.total.as_secs_f32())]),
+                    },
                 ),
                 Err(e) => (false, e),
             };
@@ -225,6 +237,7 @@ impl App {
             match ev {
                 Event::Done(group, m) => {
                     self.meta.queued.remove(&group);
+                    self.store.meta.searching.remove(&group);
                     self.store.meta.progress.done += 1;
                     changed |= self.meta_apply(&group, m);
                 }
@@ -236,6 +249,12 @@ impl App {
                     self.store.meta.ai_note = Some((false, tf("meta.ai_failed", &[&e])));
                 }
                 Event::Offline(o) => self.store.meta.progress.offline = o,
+                Event::Unreachable(group) => {
+                    self.meta.queued.remove(&group);
+                    self.store.meta.searching.remove(&group);
+                    self.store.meta.search_note =
+                        Some((group, t("meta.search_unreachable").to_string()));
+                }
             }
         }
         if self.meta.queued.is_empty() {
@@ -299,6 +318,7 @@ impl App {
                 },
                 query: None,
                 pick: None,
+                urgent: false,
             })
             .collect();
         jobs.sort_by(|a, b| a.name.cmp(&b.name));
@@ -310,6 +330,21 @@ impl App {
             return;
         }
         for j in &jobs {
+            if j.urgent {
+                self.store
+                    .meta
+                    .searching
+                    .insert(j.group.clone(), Instant::now());
+                if self
+                    .store
+                    .meta
+                    .search_note
+                    .as_ref()
+                    .is_some_and(|n| n.0 == j.group)
+                {
+                    self.store.meta.search_note = None;
+                }
+            }
             if self.meta.queued.insert(j.group.clone()) {
                 self.meta.round += 1;
             }
@@ -355,7 +390,15 @@ impl App {
                 self.meta.dirty_since.get_or_insert_with(Instant::now);
                 if self.store.meta_prefs.online {
                     self.meta_worker(ctx);
-                    let jobs = self.meta_jobs(Some(&set));
+                    let few = set.len() <= 5;
+                    let jobs = self
+                        .meta_jobs(Some(&set))
+                        .into_iter()
+                        .map(|mut j| {
+                            j.urgent = few;
+                            j
+                        })
+                        .collect();
                     self.meta_send(jobs);
                 }
             }
@@ -371,6 +414,7 @@ impl App {
                     .into_iter()
                     .map(|mut j| {
                         j.query = Some(q.clone());
+                        j.urgent = true;
                         j
                     })
                     .collect();
@@ -405,6 +449,7 @@ impl App {
                         .map(|mut j| {
                             j.query = Some(m.query.clone());
                             j.pick = Some(c.clone());
+                            j.urgent = true;
                             j
                         })
                         .collect();
@@ -575,14 +620,16 @@ impl App {
                 }
                 let kind = *kind;
                 self.store.meta.checking = Some(kind);
+                self.store.meta.checking_since = Some(std::time::Instant::now());
                 self.store.meta.cli_checks.remove(&kind);
+                let paths = self.store.meta_prefs.cli_paths();
                 let model = self.store.meta_prefs.model(kind).to_string();
                 let (tx, rx) = channel();
                 let (dtx, drx) = channel();
                 let ctx = ctx.clone();
                 std::thread::spawn(move || {
                     // look again first, so a CLI installed a minute ago is found
-                    let found = ai::detect();
+                    let found = ai::detect(&paths);
                     let _ = dtx.send(found.clone());
                     let r = match found.iter().find(|c| c.kind == kind) {
                         None => Err(t("meta.diag.missing").to_string()),

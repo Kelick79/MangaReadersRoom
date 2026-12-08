@@ -29,6 +29,9 @@ pub struct Job {
     pub query: Option<String>,
     /// The reader chose this candidate: complete it (partner source, details) as is.
     pub pick: Option<Candidate>,
+    /// The reader is waiting on this one (a search or "다시 찾기" from the info window):
+    /// it runs at once on its own thread instead of behind the whole library.
+    pub urgent: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -41,6 +44,8 @@ pub struct AiConf {
 
 pub enum Cmd {
     Jobs(Vec<Job>),
+    /// These are being looked up elsewhere (urgent): drop them from the queue.
+    Forget(Vec<String>),
     Ai(Option<AiConf>),
     /// Drop everything queued.
     Clear,
@@ -55,28 +60,72 @@ pub enum Event {
     AiFailed(String),
     /// Offline (true) or back online (false).
     Offline(bool),
+    /// An urgent lookup could not reach any source; the series is left as it was.
+    Unreachable(String),
 }
+
+type Wake = Arc<dyn Fn() + Send + Sync>;
 
 pub struct Worker {
     tx: Sender<Cmd>,
     pub rx: Receiver<Event>,
     paused: Arc<AtomicBool>,
+    etx: Sender<Event>,
+    wake: Wake,
+    ai: std::sync::Mutex<Option<AiConf>>,
 }
 
 impl Worker {
-    pub fn start(wake: impl Fn() + Send + 'static) -> Self {
+    pub fn start(wake: impl Fn() + Send + Sync + 'static) -> Self {
         let (tx, crx) = channel::<Cmd>();
         let (etx, rx) = channel::<Event>();
         let paused = Arc::new(AtomicBool::new(false));
         let p = paused.clone();
+        let wake: Wake = Arc::new(wake);
+        let (e2, w2) = (etx.clone(), wake.clone());
         std::thread::Builder::new()
             .name("book-info".into())
-            .spawn(move || run(crx, etx, p, wake))
+            .spawn(move || run(crx, e2, p, move || w2()))
             .expect("spawn book-info worker");
-        Self { tx, rx, paused }
+        Self {
+            tx,
+            rx,
+            paused,
+            etx,
+            wake,
+            ai: std::sync::Mutex::new(None),
+        }
     }
 
     pub fn send(&self, c: Cmd) {
+        let c = match c {
+            Cmd::Jobs(jobs) => {
+                let (now, later): (Vec<Job>, Vec<Job>) = jobs.into_iter().partition(|j| j.urgent);
+                if !now.is_empty() {
+                    let _ = self
+                        .tx
+                        .send(Cmd::Forget(now.iter().map(|j| j.group.clone()).collect()));
+                    let ai = self.ai.lock().ok().and_then(|a| a.clone());
+                    for job in now {
+                        let (tx, wake, ai) = (self.etx.clone(), self.wake.clone(), ai.clone());
+                        let _ = std::thread::Builder::new()
+                            .name("book-info-now".into())
+                            .spawn(move || urgent(job, ai, tx, wake));
+                    }
+                }
+                if later.is_empty() {
+                    return;
+                }
+                Cmd::Jobs(later)
+            }
+            Cmd::Ai(a) => {
+                if let Ok(mut g) = self.ai.lock() {
+                    *g = a.clone();
+                }
+                Cmd::Ai(a)
+            }
+            c => c,
+        };
         let _ = self.tx.send(c);
     }
 
@@ -128,6 +177,10 @@ fn run(rx: Receiver<Cmd>, tx: Sender<Event>, paused: Arc<AtomicBool>, wake: impl
                     }
                 }
                 Cmd::Ai(a) => ai_conf = a,
+                Cmd::Forget(groups) => {
+                    queue.retain(|q| !groups.contains(&q.group));
+                    waiting.retain(|w| !groups.contains(&w.0.group));
+                }
                 Cmd::Clear => {
                     queue.clear();
                     waiting.clear();
@@ -205,6 +258,35 @@ fn run(rx: Receiver<Cmd>, tx: Sender<Event>, paused: Arc<AtomicBool>, wake: impl
                 }
             }
         }
+    }
+}
+
+/// One series the reader is waiting on, on its own thread: the same steps as the queue,
+/// with the AI (when on) for an unsure result. Nothing here waits for the queue.
+fn urgent(job: Job, mut ai_conf: Option<AiConf>, tx: Sender<Event>, wake: Wake) {
+    let send = |e: Event| {
+        let _ = tx.send(e);
+        wake();
+    };
+    if let Some(c) = job.pick.clone() {
+        let q = job.query.clone().unwrap_or_default();
+        let m = finish(&q, job.kind, c.clone(), &[], Via::Reader)
+            .unwrap_or_else(|_| SeriesMeta::from_match(&q, &c, None, Via::Reader));
+        send(Event::Done(job.group, m));
+        return;
+    }
+    let ai_ready = ai_conf.as_ref().is_some_and(|a| a.calls_left > 0);
+    match look_up(&job, job.query.as_deref()) {
+        Outcome::Offline => send(Event::Unreachable(job.group)),
+        Outcome::Sure(m) => send(Event::Done(job.group, m)),
+        Outcome::Unsure(q, c) if ai_ready && job.query.is_none() => {
+            settle_batch(vec![(job, q, c)], &mut ai_conf, &send)
+        }
+        Outcome::Nothing(q) if ai_ready && job.query.is_none() => {
+            settle_batch(vec![(job, q, Vec::new())], &mut ai_conf, &send)
+        }
+        Outcome::Unsure(q, c) => send(Event::Done(job.group, review(&q, c))),
+        Outcome::Nothing(q) => send(Event::Done(job.group, not_found(&q))),
     }
 }
 
@@ -306,11 +388,28 @@ fn look_up(job: &Job, query: Option<&str>) -> Outcome {
     }
     let a = sources::anilist_search(&q);
     let m = sources::mangaupdates_search(&q);
-    if matches!(a, Err(NetError::Offline)) && matches!(m, Err(NetError::Offline)) {
-        return Outcome::Offline;
-    }
+    let offline = matches!(a, Err(NetError::Offline)) && matches!(m, Err(NetError::Offline));
     let mut all: Vec<Candidate> = a.unwrap_or_default();
     all.extend(m.unwrap_or_default());
+    // novels and general books (and comics the comic databases do not know) are looked
+    // for on Wikipedia + Wikidata too
+    let comics_sure = score::rank(&q, job.kind, all.clone())
+        .first()
+        .is_some_and(|r| r.0 >= score::SURE);
+    let mut wd_offline = true;
+    if job.kind == Kind::Novel || !comics_sure {
+        match sources::wikidata_search(&q) {
+            Ok(w) => {
+                wd_offline = false;
+                all.extend(w);
+            }
+            Err(NetError::Offline) => {}
+            Err(_) => wd_offline = false,
+        }
+    }
+    if offline && wd_offline {
+        return Outcome::Offline;
+    }
     let ranked = score::rank(&q, job.kind, all);
     let pool: Vec<Candidate> = ranked.iter().map(|r| r.1.clone()).collect();
     if let Some(c) = score::sure(&ranked).cloned() {
@@ -370,6 +469,17 @@ fn finish(
         }
     };
     let mut m = SeriesMeta::from_match(q, &primary, second.as_ref(), via);
+    // a Wikidata match: the lead of its Wikipedia article is the synopsis
+    if m.description.is_none()
+        && let Some(w) = std::iter::once(&primary)
+            .chain(second.as_ref())
+            .find(|c| c.source == "wikidata")
+        && let Some((text, url)) = sources::wiki_synopsis(w)
+    {
+        m.description = Some(text);
+        m.description_source = Some("Wikipedia".into());
+        m.links.push(("Wikipedia".into(), url));
+    }
     if Lang::of(q) == Lang::Latin
         && let Ok(ol) = sources::openlibrary_search(q)
         && let Some(e) = ol
@@ -387,6 +497,13 @@ fn finish(
 /// The same work in the other source: among the candidates already found, else by
 /// searching the other source for the chosen one's main titles.
 fn partner(c: &Candidate, kind: Kind, pool: &[Candidate]) -> Option<Candidate> {
+    if c.source == "wikidata" {
+        // the comic databases' entry for the same work, when the search already found it
+        return pool
+            .iter()
+            .find(|x| x.source != "wikidata" && score::same_work(c, x))
+            .cloned();
+    }
     let other = if c.source == "anilist" {
         "mangaupdates"
     } else {

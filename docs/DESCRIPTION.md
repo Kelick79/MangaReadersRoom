@@ -9,7 +9,7 @@ release adds or changes something a reader would notice.
 - **Publisher / author:** Kelick - Directed by Human
 - **Website:** https://kelick79.github.io/MangaReadersRoom/ (the feature tour, `docs/index.html`, served by GitHub Pages from `main` → `/docs`)
 - **Category (Store):** Books & reference
-- **Last updated for:** v0.4.4
+- **Last updated for:** v0.4.5
 
 ## Tagline (max 80 characters)
 
@@ -66,7 +66,8 @@ unless you say so.
 
 **It knows your books.** Turn on book information and each series gets
 its genres, tags, authors, status and a short synopsis from AniList,
-MangaUpdates and Open Library, with no account or key; your own AI tool can
+MangaUpdates, Open Library and, for novels and general books, Wikipedia and
+Wikidata, with no account or key; your own AI tool can
 translate the synopsis. Filter the shelf by genre or tag. Unsure
 matches wait for you instead of being guessed, and if you have the Claude
 or Codex command-line tool, it can settle them by choosing among real
@@ -102,7 +103,7 @@ Traditional Chinese, Spanish, Brazilian Portuguese, French, German, Russian.
 - Read-next list, star ratings, bookmarks and hidden books
 - Libraries on external drives: unplugged books wait, greyed out, records kept
 - Series recognised from folders, even for files named only "003"
-- Genres, tags, authors and status from AniList, MangaUpdates and Open Library
+- Genres, tags, authors and status from AniList, MangaUpdates, Open Library, Wikipedia and Wikidata
 - Optional AI help through your own Claude or Codex CLI
 - Follows Windows light and dark mode
 - 10 interface languages
@@ -116,8 +117,8 @@ manga, comic reader, cbz, pdf, novel, right-to-left, image viewer
 ## What not to claim yet
 
 RAR/CBR/7z, EPUB and a reading history view are planned, not shipped.
-Book information depends on what AniList, MangaUpdates and Open Library
-know: series missing there stay without tags. The AI option needs the user's
+Book information depends on what AniList, MangaUpdates, Open Library,
+Wikipedia and Wikidata know: series missing there stay without tags. The AI option needs the user's
 own Claude Code or Codex CLI and account; the app ships no AI and no key.
 Do not claim the AI "identifies" or "tags" books: it only picks among
 database results.
