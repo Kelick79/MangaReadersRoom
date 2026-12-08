@@ -637,6 +637,7 @@ pub fn thumb_name(path: &Path) -> String {
 
 /// Decode the first page of a comic and return a JPEG thumbnail `height` pixels tall.
 pub fn make_thumbnail(path: &Path, height: u32) -> Option<Vec<u8>> {
+    crate::decode::ensure_formats();
     let img = if source::has_ext(&path.to_string_lossy(), source::PDF_EXTS) {
         // A PDF cover that pdfium has to draw is drawn small, not at reading size.
         let pdf = crate::pdf::PdfSource::open(path).ok()?;

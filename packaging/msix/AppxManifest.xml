@@ -57,6 +57,11 @@
               <uap:FileType>.cbz</uap:FileType>
               <uap:FileType>.pdf</uap:FileType>
               <uap:FileType>.zip</uap:FileType>
+              <uap:FileType>.cbr</uap:FileType>
+              <uap:FileType>.rar</uap:FileType>
+              <uap:FileType>.cb7</uap:FileType>
+              <uap:FileType>.7z</uap:FileType>
+              <uap:FileType>.epub</uap:FileType>
               <uap:FileType>.txt</uap:FileType>
               <uap:FileType>.jpg</uap:FileType>
               <uap:FileType>.jpeg</uap:FileType>
@@ -64,6 +69,8 @@
               <uap:FileType>.webp</uap:FileType>
               <uap:FileType>.gif</uap:FileType>
               <uap:FileType>.bmp</uap:FileType>
+              <uap:FileType>.avif</uap:FileType>
+              <uap:FileType>.jxl</uap:FileType>
             </uap:SupportedFileTypes>
           </uap:FileTypeAssociation>
         </uap:Extension>

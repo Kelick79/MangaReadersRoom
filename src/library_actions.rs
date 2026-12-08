@@ -522,9 +522,11 @@ fn has_books_inside(dir: &Path) -> bool {
                 }
                 p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
                     let n = n.to_lowercase();
-                    [".zip", ".cbz", ".txt", ".pdf"]
-                        .iter()
-                        .any(|x| n.ends_with(x))
+                    [
+                        ".zip", ".cbz", ".rar", ".cbr", ".7z", ".cb7", ".epub", ".txt", ".pdf",
+                    ]
+                    .iter()
+                    .any(|x| n.ends_with(x))
                 })
             })
         })

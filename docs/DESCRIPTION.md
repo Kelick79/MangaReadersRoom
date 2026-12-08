@@ -25,7 +25,8 @@ install, nothing left behind.
 ## Long description
 
 Manga Readers Room is a reading room, not a file viewer. Open a folder of
-images, a ZIP or CBZ archive, a PDF, or a text novel, and it remembers where you
+images, a ZIP, RAR or 7z archive (CBZ, CBR, CB7), a picture EPUB, a PDF, or a
+text novel, and it remembers where you
 stopped and how you like to read.
 
 **Made for Japanese manga.** Books open right-to-left as two-page spreads
@@ -97,7 +98,9 @@ Traditional Chinese, Spanish, Brazilian Portuguese, French, German, Russian.
 - Fit to page, width, height or original size, with zoom and pan
 - Webtoons open as one continuous vertical scroll
 - GPU high-quality scaling, brightness, contrast and gamma
-- Image folders, ZIP, CBZ and PDF (JPEG, PNG, WebP, GIF, BMP)
+- Image folders, ZIP/CBZ, RAR/CBR (RAR 5 too), 7z/CB7, picture EPUB and PDF
+- JPEG, PNG, WebP, AVIF, JPEG XL, GIF and BMP pages
+- Japanese and Korean file names in old ZIPs shown correctly
 - Scanned PDF pages shown at their original quality, without re-rendering
 - Text novels with encoding detection, chapters and table of contents
 - Bookshelf library with covers, series and continue reading
@@ -114,11 +117,13 @@ Traditional Chinese, Spanish, Brazilian Portuguese, French, German, Russian.
 
 ## Keywords (Store, max 7)
 
-manga, comic reader, cbz, pdf, novel, right-to-left, image viewer
+manga, comic reader, cbz, cbr, pdf, epub, right-to-left
 
 ## What not to claim yet
 
-RAR/CBR/7z, EPUB and a reading history view are planned, not shipped.
+Text (reflowing) EPUBs, DRM-protected EPUBs, password-protected archives and
+RAR archives split into several parts (.part1.rar …) do not open. A reading
+history view is planned, not shipped.
 Book information depends on what AniList, MangaUpdates, Open Library,
 Wikipedia and Wikidata know: series missing there stay without tags. The AI option needs the user's
 own Claude Code or Codex CLI and account; the app ships no AI and no key.

@@ -3,6 +3,7 @@
 //! The UI binary (`src/main.rs`) is a thin shell; everything that can be tested
 //! without a window lives here.
 
+pub mod archive;
 pub mod decode;
 pub mod i18n;
 pub mod layout;
