@@ -16,7 +16,7 @@ is saved on every page. Nothing extra to install, nothing left behind.
 
 [![Manga Readers Room library](docs/images/library-night.webp)](https://kelick79.github.io/MangaReadersRoom/)
 
-## Features (v0.4.5)
+## Features (v0.4.6)
 
 - **Japanese manga mode**: right-to-left, two-page spreads, cover alone.
   Wide pages are shown alone automatically; one key fixes pairs that are
@@ -26,6 +26,10 @@ is saved on every page. Nothing extra to install, nothing left behind.
   and "Reset this book" for exceptions.
 - **Reliable saving**: position saved about a second after each page turn,
   written in the background, and again on exit.
+- **Quick and never stuck**: pages are prepared ahead on background threads
+  and black-and-white pages take a fast path of their own, so leafing through
+  a book stays smooth. Books open in the background, so a sleeping external
+  drive shows "Opening …" instead of freezing the window.
 - **Next volume**: one notice on the last page, press "next" again to open
   the next volume.
 - **Fit and zoom**: page, width, height or original size; zoom with

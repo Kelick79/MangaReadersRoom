@@ -33,16 +33,25 @@ pub struct GpuPage {
     _texture: wgpu::Texture,
 }
 
+/// Turns decoded pages into textures. Cheap to clone and safe to use from any thread:
+/// the decoder workers upload their own pages, so the copy of a page's pixels (tens of
+/// megabytes) never runs on the UI thread.
+#[derive(Clone)]
+pub struct Uploader {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    layout: wgpu::BindGroupLayout,
+}
+
 /// Lives in egui_wgpu's `callback_resources`.
 pub struct PageRenderer {
     pipeline: wgpu::RenderPipeline,
-    layout: wgpu::BindGroupLayout,
     target_is_srgb: bool,
     pub pages: HashMap<usize, GpuPage>,
 }
 
 impl PageRenderer {
-    pub fn install(rs: &egui_wgpu::RenderState) {
+    pub fn install(rs: &egui_wgpu::RenderState) -> Uploader {
         let device = &rs.device;
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("page"),
@@ -105,13 +114,20 @@ impl PageRenderer {
         });
         rs.renderer.write().callback_resources.insert(PageRenderer {
             pipeline,
-            layout,
             target_is_srgb: rs.target_format.is_srgb(),
             pages: HashMap::new(),
         });
+        Uploader {
+            device: rs.device.clone(),
+            queue: rs.queue.clone(),
+            layout,
+        }
     }
+}
 
-    pub fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, page: &DecodedPage) {
+impl Uploader {
+    pub fn upload(&self, page: &DecodedPage) -> GpuPage {
+        let (device, queue) = (&self.device, &self.queue);
         let base = &page.levels[0];
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("page"),
@@ -169,17 +185,14 @@ impl PageRenderer {
                 },
             ],
         });
-        self.pages.insert(
-            page.index,
-            GpuPage {
-                size: (base.width, base.height),
-                levels: page.levels.len() as u32,
-                bytes: page.byte_size(),
-                bind_group,
-                uniforms,
-                _texture: texture,
-            },
-        );
+        GpuPage {
+            size: (base.width, base.height),
+            levels: page.levels.len() as u32,
+            bytes: page.byte_size(),
+            bind_group,
+            uniforms,
+            _texture: texture,
+        }
     }
 }
 

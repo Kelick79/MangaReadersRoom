@@ -159,62 +159,67 @@ impl App {
         }
     }
 
-    /// A book that cannot be opened right now says why (drive unplugged, folder gone,
-    /// book gone) instead of failing. Returns true when it cannot be opened.
+    /// A book in a folder that is known to be away says why (drive unplugged, folder
+    /// gone) instead of trying. Looks only at what is in memory: the disk is asked on the
+    /// opening thread, never here. Returns true when the book cannot be opened.
     fn unavailable(&mut self, p: &Path) -> bool {
-        let root = self.store.roots.iter().find(|r| p.starts_with(r)).cloned();
-        let mut place = self.store.place_of(p);
-        if place.is_none() && !library::book_exists(p) {
-            // not there: is the drive (or library folder) gone, or only the book?
-            if let Some(dir) = root.clone().or_else(|| p.parent().map(Path::to_path_buf)) {
-                let serial = self.store.root_serials.get(&Store::key(&dir)).copied();
-                let st = presence::place(&dir, serial);
-                if st != Place::Online {
-                    let key = if root.is_some() {
-                        dir
-                    } else {
-                        presence::mount_point(&dir).unwrap_or(dir)
-                    };
-                    self.store.places.insert(key, st);
-                    self.changed();
-                    place = Some(st);
-                }
+        match self.store.place_of(p) {
+            Some(st @ (Place::Unplugged | Place::FolderGone)) => {
+                self.say_away(p, st);
+                true
             }
+            _ => false,
         }
+    }
+
+    fn say_away(&mut self, p: &Path, place: Place) {
+        let root = self.store.roots.iter().find(|r| p.starts_with(r)).cloned();
         let where_ = root
             .as_deref()
             .or(p.parent())
             .map(|d| d.display().to_string())
             .unwrap_or_default();
-        match place {
-            Some(Place::Unplugged) => {
-                self.notify(
-                    tf("lib.open_unplugged", &[&where_]),
-                    Some((t("lib.rescan"), Fix::Rescan)),
-                );
-                true
-            }
-            Some(Place::FolderGone) => {
-                let fix = root.map(|r| (t("lib.relocate"), Fix::Relocate(r)));
-                self.notify(tf("lib.open_folder_gone", &[&where_]), fix);
-                true
-            }
-            _ if !library::book_exists(p) => {
-                let now = settings::now_secs();
-                for e in &mut self.store.entries {
-                    if e.path == p && e.missing == 0 {
-                        e.missing = now;
-                    }
-                }
-                self.changed();
-                self.notify(
-                    t("lib.open_missing").to_string(),
-                    Some((t("lib.show_tidy"), Fix::ShowTidy)),
-                );
-                true
-            }
-            _ => false,
+        if place == Place::Unplugged {
+            self.notify(
+                tf("lib.open_unplugged", &[&where_]),
+                Some((t("lib.rescan"), Fix::Rescan)),
+            );
+        } else {
+            let fix = root.map(|r| (t("lib.relocate"), Fix::Relocate(r)));
+            self.notify(tf("lib.open_folder_gone", &[&where_]), fix);
         }
+    }
+
+    /// The opening thread did not find the book; `place` is how its library folder (or
+    /// its own folder) looks right now. Is the drive or the folder gone, or only the book?
+    pub(super) fn book_gone(&mut self, p: &Path, place: Place) {
+        if place != Place::Online {
+            let root = self.store.roots.iter().find(|r| p.starts_with(r)).cloned();
+            let key = match (root, p.parent()) {
+                (Some(r), _) => Some(r),
+                (None, Some(dir)) => {
+                    Some(presence::mount_point(dir).unwrap_or_else(|| dir.to_path_buf()))
+                }
+                (None, None) => None,
+            };
+            if let Some(key) = key {
+                self.store.places.insert(key, place);
+                self.changed();
+            }
+            self.say_away(p, place);
+            return;
+        }
+        let now = settings::now_secs();
+        for e in &mut self.store.entries {
+            if e.path == p && e.missing == 0 {
+                e.missing = now;
+            }
+        }
+        self.changed();
+        self.notify(
+            t("lib.open_missing").to_string(),
+            Some((t("lib.show_tidy"), Fix::ShowTidy)),
+        );
     }
 
     /// "위치 바꾸기": the reader shows where a library folder is now; every record follows.
@@ -248,9 +253,13 @@ impl App {
         match action {
             A::Open(p) if self.unavailable(&p) => {}
             A::OpenAt(p, ..) if self.unavailable(&p) => {}
-            A::Open(p) => self.open(&p),
+            A::Open(p) => {
+                self.open_checked = true;
+                self.open(&p);
+            }
             A::OpenAt(p, page, offset) => {
                 self.jump = Some((page, offset));
+                self.open_checked = true;
                 self.open(&p);
             }
             A::OpenFile => self.act(ctx, super::Action::OpenFile),

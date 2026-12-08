@@ -160,6 +160,7 @@ set.save.open_folder = 開啟資料夾
 toast.last_page = 最後一頁
 toast.next = 最後一頁 · 再翻一次開啟下一集：{0}
 toast.no_next = 最後一頁 · 找不到下一集
+toast.opening = 正在開啟 {0}…
 toast.no_prev = 這是第一集
 view.menu = 檢視 ▾
 view.from_default = 目前：預設設定

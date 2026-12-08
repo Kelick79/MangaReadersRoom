@@ -4,7 +4,7 @@
 
 use std::time::Instant;
 
-use manga_readers_room::decode::decode_with_mips;
+use manga_readers_room::decode::{decode_with_mips, mips_of_pixels};
 use manga_readers_room::pdf::{self, PdfSource, Plan};
 use manga_readers_room::source::PageSource;
 
@@ -32,10 +32,16 @@ fn main() {
         for i in 0..src.len() {
             let f = src.facts(i).clone();
             let t = Instant::now();
-            let r = src
-                .read(i)
-                .map_err(|e| e.to_string())
-                .and_then(|b| decode_with_mips(&b, 8192));
+            // the same route the reader's decoder takes
+            let r = match src.read_pixels(i) {
+                Some(p) => p
+                    .map_err(|e| e.to_string())
+                    .and_then(|p| mips_of_pixels(p, 8192)),
+                None => src
+                    .read(i)
+                    .map_err(|e| e.to_string())
+                    .and_then(|b| decode_with_mips(&b, 8192)),
+            };
             let plan = match f.plan {
                 Plan::Jpeg { .. } => "jpeg".to_string(),
                 Plan::Bitmap { bits, channels, .. } => format!("bitmap {channels}x{bits}bit"),

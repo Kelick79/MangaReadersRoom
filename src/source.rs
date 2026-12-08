@@ -22,6 +22,13 @@ fn natural_sort(names: &mut [String]) {
     names.sort_by(|a, b| natord::compare_ignore_case(a, b));
 }
 
+/// A page as opaque RGBA8 (sRGB) pixels.
+pub struct Pixels {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
 pub trait PageSource: Send + Sync {
     /// Stable identity of the book (used as the key for per-book settings).
     fn id(&self) -> &Path;
@@ -32,6 +39,11 @@ pub trait PageSource: Send + Sync {
     }
     fn page_name(&self, i: usize) -> &str;
     fn read(&self, i: usize) -> io::Result<Vec<u8>>;
+    /// The page as plain pixels, for sources that draw their pages (pdfium) instead of
+    /// holding an encoded picture. `None`: use [`PageSource::read`] and decode that.
+    fn read_pixels(&self, _i: usize) -> Option<io::Result<Pixels>> {
+        None
+    }
     /// The first `max` bytes of a page; enough to read the image header for its size.
     fn read_head(&self, i: usize, max: usize) -> io::Result<Vec<u8>>;
     /// A book of text pages (a PDF with a real text layer) rather than pictures.

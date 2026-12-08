@@ -160,6 +160,7 @@ set.save.open_folder = Open data folder
 toast.last_page = Last page
 toast.next = Last page · turn once more to open: {0}
 toast.no_next = Last page · no next volume found
+toast.opening = Opening {0} …
 toast.no_prev = This is the first volume
 view.menu = View ▾
 view.from_default = Using: default settings

@@ -195,7 +195,12 @@ impl Background {
         });
         let (ttx, trx) = channel();
         let dir = settings::data_dir().join("thumbs");
-        for i in 0..2 {
+        // Covers are mostly waiting for the disk; a few more hands help on a fast one.
+        let workers = std::thread::available_parallelism()
+            .map(|n| n.get() / 2)
+            .unwrap_or(2)
+            .clamp(2, 4);
+        for i in 0..workers {
             let (q, tx, dir, ctx) = (q.clone(), ttx.clone(), dir.clone(), ctx.clone());
             std::thread::Builder::new()
                 .name(format!("thumbs-{i}"))

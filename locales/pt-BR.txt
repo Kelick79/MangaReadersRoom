@@ -160,6 +160,7 @@ set.save.open_folder = Abrir pasta de dados
 toast.last_page = Última página
 toast.next = Última página · vire mais uma vez para abrir: {0}
 toast.no_next = Última página · próximo volume não encontrado
+toast.opening = Abrindo {0}…
 toast.no_prev = Este é o primeiro volume
 view.menu = Visualizar ▾
 view.from_default = Usando: configurações padrão

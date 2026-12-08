@@ -646,18 +646,19 @@ pub fn make_thumbnail(path: &Path, height: u32) -> Option<Vec<u8>> {
         let bytes = (0..src.len().min(3)).find_map(|i| src.read(i).ok())?;
         image::load_from_memory(&bytes).ok()?
     };
-    let w = (img.width() as f32 * height as f32 / img.height().max(1) as f32).round() as u32;
     // A quick box reduction to about twice the size first: Lanczos over a full-size
     // scan costs several times more and looks the same at cover size.
-    let img = if img.height() > height * 3 {
-        img.thumbnail(w.max(1) * 2, height * 2)
-    } else {
-        img
-    };
+    let k = img.height() / (height * 2).max(1);
+    let img = crate::decode::box_reduce(img, k);
+    let w = (img.width() as f32 * height as f32 / img.height().max(1) as f32).round() as u32;
     let thumb = img.resize_exact(w.max(1), height, image::imageops::FilterType::Lanczos3);
     let mut out = Vec::new();
+    // a grey cover stays grey: a smaller file that is quicker to write and to load
+    let thumb = match thumb {
+        g @ image::DynamicImage::ImageLuma8(_) => g,
+        other => image::DynamicImage::ImageRgb8(other.into_rgb8()),
+    };
     thumb
-        .into_rgb8()
         .write_to(
             &mut std::io::Cursor::new(&mut out),
             image::ImageFormat::Jpeg,

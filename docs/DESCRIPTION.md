@@ -9,7 +9,7 @@ release adds or changes something a reader would notice.
 - **Publisher / author:** Kelick - Directed by Human
 - **Website:** https://kelick79.github.io/MangaReadersRoom/ (the feature tour, `docs/index.html`, served by GitHub Pages from `main` → `/docs`)
 - **Category (Store):** Books & reference
-- **Last updated for:** v0.4.5
+- **Last updated for:** v0.4.6
 
 ## Tagline (max 80 characters)
 
@@ -62,7 +62,8 @@ Windows light and dark mode.
 shelf, greyed out, with every position, rating and bookmark kept. Plug it
 back in, even under another drive letter, and they are back within seconds.
 Books you move or rename keep their records too, and nothing is forgotten
-unless you say so.
+unless you say so. A drive that is slow to wake never freezes the window: the
+book opens in the background.
 
 **It knows your books.** Turn on book information and each series gets
 its genres, tags, authors, status and a short synopsis from AniList,
@@ -102,6 +103,7 @@ Traditional Chinese, Spanish, Brazilian Portuguese, French, German, Russian.
 - Bookshelf library with covers, series and continue reading
 - Read-next list, star ratings, bookmarks and hidden books
 - Libraries on external drives: unplugged books wait, greyed out, records kept
+- Pages prepared ahead in the background; a slow drive never freezes the window
 - Series recognised from folders, even for files named only "003"
 - Genres, tags, authors and status from AniList, MangaUpdates, Open Library, Wikipedia and Wikidata
 - Optional AI help through your own Claude or Codex CLI

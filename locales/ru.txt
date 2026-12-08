@@ -160,6 +160,7 @@ set.save.open_folder = Открыть папку данных
 toast.last_page = Последняя страница
 toast.next = Последняя страница · листните ещё раз, чтобы открыть: {0}
 toast.no_next = Последняя страница · следующий том не найден
+toast.opening = Открывается {0}…
 toast.no_prev = Это первый том
 view.menu = Вид ▾
 view.from_default = Сейчас: настройки по умолчанию

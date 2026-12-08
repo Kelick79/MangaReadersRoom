@@ -160,6 +160,7 @@ set.save.open_folder = 데이터 폴더 열기
 toast.last_page = 마지막 쪽이에요
 toast.next = 마지막 쪽이에요 · 한 번 더 넘기면 다음 권: {0}
 toast.no_next = 마지막 쪽이에요 · 다음 권을 찾지 못했어요
+toast.opening = {0} 여는 중…
 toast.no_prev = 첫 권이에요
 view.menu = 보기 ▾
 view.from_default = 적용 중: 기본 설정

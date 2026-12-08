@@ -534,6 +534,22 @@ impl PageSource for PdfSource {
             }
         }
     }
+    fn read_pixels(&self, i: usize) -> Option<io::Result<crate::source::Pixels>> {
+        if self.facts(i).plan != Plan::Render {
+            return None;
+        }
+        let (w, h) = self.render_size(i);
+        let page = self.pdfium().and_then(|d| {
+            d.render_rgba(i, w, h)
+                .map(|(rgba, width, height)| crate::source::Pixels {
+                    width,
+                    height,
+                    rgba,
+                })
+                .map_err(io::Error::other)
+        });
+        Some(page)
+    }
     fn read_head(&self, i: usize, max: usize) -> io::Result<Vec<u8>> {
         match &self.facts(i).plan {
             Plan::Jpeg { offset, len } => match &self.doc {

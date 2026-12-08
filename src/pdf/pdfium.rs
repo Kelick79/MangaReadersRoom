@@ -101,4 +101,38 @@ impl Document {
         }
         Ok((rgb, bw, bh))
     }
+
+    /// Render page `i` to `w` x `h` opaque RGBA pixels on white, for reading. The page
+    /// is tens of megabytes, so pdfium's buffer is used as it is instead of being
+    /// copied from format to format.
+    pub fn render_rgba(&self, i: usize, w: u32, h: u32) -> Result<(Vec<u8>, u32, u32), String> {
+        let doc = self.doc.lock().unwrap();
+        let page = doc
+            .pages()
+            .get(i as PdfPageIndex)
+            .map_err(|e| e.to_string())?;
+        // "reverse byte order" makes pdfium write RGBA instead of its native BGRA
+        let cfg = PdfRenderConfig::new()
+            .set_fixed_size(w as Pixels, h as Pixels)
+            .set_clear_color(PdfColor::WHITE)
+            .set_reverse_byte_order(true)
+            .render_form_data(true);
+        let bmp = page.render_with_config(&cfg).map_err(|e| e.to_string())?;
+        let (bw, bh) = (bmp.width() as u32, bmp.height() as u32);
+        let four = matches!(
+            bmp.format(),
+            Ok(PdfBitmapFormat::BGRA | PdfBitmapFormat::BGRx)
+        );
+        let mut px = bmp.as_raw_bytes();
+        if !four || px.len() != (bw * bh * 4) as usize {
+            // an unusual layout (padded rows, three bytes a pixel): let the library sort it out
+            return Ok((bmp.as_rgba_bytes(), bw, bh));
+        }
+        drop(doc);
+        // the fourth byte is unused in pdfium's "BGRx": make the page opaque
+        for p in px.chunks_exact_mut(4) {
+            p[3] = 255;
+        }
+        Ok((px, bw, bh))
+    }
 }
