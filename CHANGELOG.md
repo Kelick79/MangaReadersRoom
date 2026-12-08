@@ -11,6 +11,21 @@ version adds features and a patch version polishes them.
 
 Planned next: automatic two-page pairing suggestions, reading history.
 
+## [0.4.3] - 2026-12-08
+
+What the story is about.
+
+### Added
+- **Synopsis in the series info window.** Book information now keeps the
+  short synopsis from AniList (or MangaUpdates when AniList has none), with
+  its source. Series found by an earlier version get theirs the first time
+  their info window is opened.
+- **Translate with your AI.** Synopses are usually in English. When AI
+  assist is on, **✨ Translate** asks your own Claude Code or Codex to put it
+  in the app's language; the translation is kept, and **Show original**
+  switches back. Only the public synopsis is sent, and it counts as one AI
+  call of the daily limit.
+
 ## [0.4.2] - 2026-12-08
 
 Claude and Codex, side by side.

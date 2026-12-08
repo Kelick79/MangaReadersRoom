@@ -92,6 +92,9 @@ pub struct Candidate {
     pub score: Option<u8>,
     #[serde(default)]
     pub publishers: Vec<String>,
+    /// The source's short synopsis, as plain text (usually English).
+    #[serde(default)]
+    pub description: Option<String>,
     /// Filled once the source's detail page was read (MangaUpdates search results are
     /// thin; the series page has every associated name, the authors and publishers).
     #[serde(default)]
@@ -149,6 +152,18 @@ pub struct SeriesMeta {
     /// The reader edited this; lookups never overwrite it.
     #[serde(default)]
     pub locked: bool,
+    /// Short synopsis from the source, as plain text (usually English).
+    #[serde(default)]
+    pub description: Option<String>,
+    /// Where the synopsis came from ("AniList", "MangaUpdates").
+    #[serde(default)]
+    pub description_source: Option<String>,
+    /// The synopsis translated by the reader's AI: (language code, text).
+    #[serde(default)]
+    pub translation: Option<(String, String)>,
+    /// The synopsis was asked for (so an older entry is filled in only once).
+    #[serde(default)]
+    pub desc_checked: bool,
 }
 
 impl SeriesMeta {
@@ -193,6 +208,17 @@ impl SeriesMeta {
         }
         m.titles = primary.titles.iter().take(3).cloned().collect();
         m.tags = tags::canonical(&genres, &tag_list);
+        // AniList's synopsis reads best; MangaUpdates' when AniList has none
+        let mut with_desc: Vec<&Candidate> = std::iter::once(primary)
+            .chain(second)
+            .filter(|c| c.description.is_some())
+            .collect();
+        with_desc.sort_by_key(|c| c.source != "anilist");
+        if let Some(c) = with_desc.first() {
+            m.description = c.description.clone();
+            m.description_source = Some(source_name(&c.source).to_string());
+        }
+        m.desc_checked = true;
         m
     }
 }
@@ -326,6 +352,14 @@ pub struct MetaStore {
     /// The CLI whose connection test is running.
     #[serde(skip)]
     pub checking: Option<CliKind>,
+    /// The series whose synopsis is being fetched, and being translated.
+    #[serde(skip)]
+    pub describing: Option<String>,
+    #[serde(skip)]
+    pub translating: Option<String>,
+    /// A translation that failed: (group, message), shown quietly in its window.
+    #[serde(skip)]
+    pub translate_note: Option<(String, String)>,
     /// Looking for the CLIs again after "check again".
     #[serde(skip)]
     pub detecting: bool,

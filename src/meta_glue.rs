@@ -34,6 +34,9 @@ pub struct MetaRun {
     clis: Vec<Cli>,
     detect_rx: Option<Receiver<Vec<Cli>>>,
     check_rx: Option<Receiver<(CliKind, Result<Duration, String>)>>,
+    #[allow(clippy::type_complexity)]
+    desc_rx: Option<Receiver<(String, Result<Option<(String, &'static str)>, ()>)>>,
+    tr_rx: Option<Receiver<(String, String, Result<String, String>)>>,
     sent_ai: Option<(Option<Cli>, String, u32)>,
     /// The user pressed "check again": say what was found.
     redetect: bool,
@@ -90,6 +93,39 @@ impl App {
             self.store.meta.cli_checks.insert(kind, note.clone());
             self.store.meta.ai_note = Some(note);
             self.meta.check_rx = None;
+        }
+        if let Some(rx) = &self.meta.desc_rx
+            && let Ok((group, r)) = rx.try_recv()
+        {
+            self.meta.desc_rx = None;
+            self.store.meta.describing = None;
+            // offline: leave it to ask again next time the window opens
+            if let Ok(found) = r
+                && let Some(m) = self.store.meta.series.get_mut(&group)
+            {
+                m.desc_checked = true;
+                if let Some((d, src)) = found {
+                    m.description = Some(d);
+                    m.description_source = Some(src.to_string());
+                }
+                self.meta.dirty_since.get_or_insert_with(Instant::now);
+            }
+        }
+        if let Some(rx) = &self.meta.tr_rx
+            && let Ok((group, lang, r)) = rx.try_recv()
+        {
+            self.meta.tr_rx = None;
+            self.store.meta.translating = None;
+            match r {
+                Ok(text) => {
+                    if let Some(m) = self.store.meta.series.get_mut(&group) {
+                        m.translation = Some((lang, text));
+                    }
+                    self.store.meta.translate_note = None;
+                    self.meta.dirty_since.get_or_insert_with(Instant::now);
+                }
+                Err(e) => self.store.meta.translate_note = Some((group, e)),
+            }
         }
         self.meta_pump();
         if !self.store.meta_prefs.online {
@@ -427,6 +463,67 @@ impl App {
                 self.settings.open = true;
                 self.settings.tab = crate::settings_view::Tab::BookInfo;
                 self.settings.highlight_ai = Some(Instant::now());
+            }
+            MetaAct::Describe(group) => {
+                if self.meta.desc_rx.is_some() || !self.store.meta_prefs.online {
+                    return;
+                }
+                let Some(m) = self.store.meta.series.get(&group) else {
+                    return;
+                };
+                let (al, mu) = (m.anilist, m.mangaupdates);
+                if al.is_none() && mu.is_none() {
+                    if let Some(m) = self.store.meta.series.get_mut(&group) {
+                        m.desc_checked = true;
+                    }
+                    return;
+                }
+                self.store.meta.describing = Some(group.clone());
+                let (tx, rx) = channel();
+                let ctx = ctx.clone();
+                std::thread::spawn(move || {
+                    let r = manga_readers_room::meta::sources::describe(al, mu).map_err(|_| ());
+                    let _ = tx.send((group, r));
+                    ctx.request_repaint();
+                });
+                self.meta.desc_rx = Some(rx);
+            }
+            MetaAct::Translate(group) => {
+                if self.meta.tr_rx.is_some() {
+                    return;
+                }
+                let Some(text) = self
+                    .store
+                    .meta
+                    .series
+                    .get(&group)
+                    .and_then(|m| m.description.clone())
+                else {
+                    return;
+                };
+                let Some((Some(cli), model, left)) = self.meta.sent_ai.clone() else {
+                    self.store.meta.translate_note = Some((group, t("meta.translate_off").to_string()));
+                    return;
+                };
+                if left == 0 {
+                    self.store.meta.translate_note =
+                        Some((group, t("meta.translate_cap").to_string()));
+                    return;
+                }
+                self.store.meta.translating = Some(group.clone());
+                self.store.meta.translate_note = None;
+                self.store.meta.note_ai_call();
+                self.meta.sent_ai = None; // the daily count changed: tell the worker again
+                let lang = manga_readers_room::i18n::current().code.to_string();
+                let (tx, rx) = channel();
+                let ctx = ctx.clone();
+                std::thread::spawn(move || {
+                    let r = ai::translate(&cli, &model, &text, ai::language_name(&lang))
+                        .map_err(|e| format!("{} ({e})", t(e.hint_key())));
+                    let _ = tx.send((group, lang, r));
+                    ctx.request_repaint();
+                });
+                self.meta.tr_rx = Some(rx);
             }
         }
     }

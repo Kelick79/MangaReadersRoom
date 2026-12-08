@@ -748,6 +748,11 @@ fn info_tab(ui: &mut egui::Ui, st: &mut SettingsUi, store: &mut Store, out: &mut
             .size(12.0)
             .color(p.dim),
     );
+    ui.label(
+        egui::RichText::new(t("set.info.privacy_tr"))
+            .size(12.0)
+            .color(p.dim),
+    );
 
     ui_kit::section(ui, t("set.info.sec.reading"));
     ui_kit::row(

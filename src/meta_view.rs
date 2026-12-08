@@ -29,6 +29,10 @@ pub enum MetaAct {
     Edit(String, Box<SeriesMeta>),
     /// Open Options at the AI section.
     Settings,
+    /// Fetch the synopsis of a series found before synopses were kept.
+    Describe(String),
+    /// Translate a series' synopsis with the reader's AI.
+    Translate(String),
 }
 
 /// The information window for one series.
@@ -38,6 +42,10 @@ pub struct InfoWin {
     query: String,
     tags: Vec<String>,
     edited: bool,
+    /// The synopsis of an older entry was asked for once.
+    asked_desc: bool,
+    /// Show the original synopsis instead of the translation.
+    original: bool,
 }
 
 impl InfoWin {
@@ -52,6 +60,8 @@ impl InfoWin {
                 .unwrap_or_else(|| meta::query::clean(name)),
             tags: m.map(|m| m.tags.clone()).unwrap_or_default(),
             edited: false,
+            asked_desc: false,
+            original: false,
         }
     }
 }
@@ -516,6 +526,11 @@ impl LibraryView {
                     });
                 }
                 ui.add_space(8.0);
+                if let Some(m) = &m
+                    && m.has_info()
+                {
+                    synopsis(ui, w, m, store, l, out);
+                }
                 // candidates (for "확인 필요", and to switch a wrong match)
                 if let Some(m) = &m
                     && !m.candidates.is_empty()
@@ -656,4 +671,107 @@ fn country_name(c: &str) -> String {
         "CN" | "TW" | "HK" => t("meta.country.cn").to_string(),
         _ => c.to_string(),
     }
+}
+
+/// The series' synopsis: open by default (it folds), with its source, and a translation
+/// by the reader's own AI when they ask for one.
+fn synopsis(
+    ui: &mut egui::Ui,
+    w: &mut InfoWin,
+    m: &SeriesMeta,
+    store: &Store,
+    l: &Look,
+    out: &mut Vec<Action>,
+) {
+    if m.description.is_none() && !m.desc_checked && !w.asked_desc && store.meta_prefs.online {
+        w.asked_desc = true;
+        act(out, MetaAct::Describe(w.group.clone()));
+    }
+    let lang = manga_readers_room::i18n::current().code;
+    let busy_desc = store.meta.describing.as_deref() == Some(w.group.as_str());
+    let header = match &m.description_source {
+        Some(src) => format!("{} · {}", t("meta.synopsis"), src),
+        None => t("meta.synopsis").to_string(),
+    };
+    egui::CollapsingHeader::new(egui::RichText::new(header).size(12.0).color(l.dim))
+        .id_salt(("meta-synopsis", &w.group))
+        .default_open(true)
+        .show(ui, |ui| {
+            let Some(original) = &m.description else {
+                ui.horizontal(|ui| {
+                    if busy_desc {
+                        ui.spinner();
+                    }
+                    let msg = if busy_desc {
+                        t("meta.synopsis_loading")
+                    } else {
+                        t("meta.no_synopsis")
+                    };
+                    ui.label(egui::RichText::new(msg).size(12.0).color(l.dim));
+                });
+                return;
+            };
+            let translated = m
+                .translation
+                .as_ref()
+                .filter(|(code, _)| code == lang)
+                .map(|(_, text)| text.as_str());
+            let text = match translated {
+                Some(tr) if !w.original => tr,
+                _ => original.as_str(),
+            };
+            egui::ScrollArea::vertical()
+                .id_salt(("meta-synopsis-text", &w.group))
+                .max_height(170.0)
+                .show(ui, |ui| {
+                    ui.add(egui::Label::new(egui::RichText::new(text).size(13.0)).wrap());
+                });
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                if translated.is_some() {
+                    let label = if w.original {
+                        t("meta.show_translation")
+                    } else {
+                        t("meta.show_original")
+                    };
+                    if ui.small_button(label).clicked() {
+                        w.original = !w.original;
+                    }
+                    if !w.original {
+                        ui.label(
+                            egui::RichText::new(t("meta.translated_by_ai"))
+                                .size(11.0)
+                                .color(l.dim),
+                        );
+                    }
+                } else if lang != "en" {
+                    let busy = store.meta.translating.as_deref() == Some(w.group.as_str());
+                    ui.add_enabled_ui(!busy && store.meta.translating.is_none(), |ui| {
+                        if ui
+                            .small_button(format!("✨ {}", t("meta.translate")))
+                            .on_hover_text(t("meta.translate_tip"))
+                            .clicked()
+                        {
+                            act(out, MetaAct::Translate(w.group.clone()));
+                        }
+                    });
+                    if busy {
+                        ui.spinner();
+                        ui.label(
+                            egui::RichText::new(t("meta.translating"))
+                                .size(12.0)
+                                .color(l.dim),
+                        );
+                    }
+                }
+            });
+            if let Some((g, msg)) = &store.meta.translate_note
+                && g == &w.group
+            {
+                ui.add(
+                    egui::Label::new(egui::RichText::new(msg).size(12.0).color(l.accent)).wrap(),
+                );
+            }
+        });
+    ui.add_space(6.0);
 }

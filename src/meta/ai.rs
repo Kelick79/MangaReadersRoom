@@ -426,6 +426,41 @@ fn scratch_dir() -> PathBuf {
     d
 }
 
+/// Translate a synopsis into `language` (an English language name).
+/// Only the synopsis text is sent.
+pub fn translate(cli: &Cli, model: &str, text: &str, language: &str) -> Result<String, AiError> {
+    let input = format!(
+        "Translate this synopsis of a comic or novel into {language}. Write names the way \
+{language} readers usually see them; when unsure, keep them as in the original. Keep the \
+paragraph breaks. Output only the translation, with no notes or quotes.\n\n{text}"
+    );
+    let out = run(cli, model, &input, TIMEOUT)?;
+    let mut t = text_of(cli.kind, &out).trim().to_string();
+    if t.starts_with("```") {
+        t = t.trim_matches('`').trim().to_string();
+    }
+    if t.is_empty() {
+        return Err(AiError::BadAnswer);
+    }
+    Ok(t)
+}
+
+/// English name of a UI language, for the translation prompt.
+pub fn language_name(code: &str) -> &'static str {
+    match code {
+        "ko" => "Korean",
+        "ja" => "Japanese",
+        "zh-Hans" => "Simplified Chinese",
+        "zh-Hant" => "Traditional Chinese",
+        "es" => "Spanish",
+        "pt-BR" => "Brazilian Portuguese",
+        "fr" => "French",
+        "de" => "German",
+        "ru" => "Russian",
+        _ => "English",
+    }
+}
+
 /// Settle up to [`BATCH`] series in one call.
 pub fn settle(cli: &Cli, model: &str, asks: &[Ask]) -> Result<Vec<Answer>, AiError> {
     let out = run(cli, model, &prompt(asks), TIMEOUT)?;
