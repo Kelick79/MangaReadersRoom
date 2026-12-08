@@ -160,6 +160,7 @@ set.save.open_folder = Ouvrir le dossier des données
 toast.last_page = Dernière page
 toast.next = Dernière page · tournez encore une fois pour ouvrir : {0}
 toast.no_next = Dernière page · aucun tome suivant trouvé
+toast.opening = Ouverture de {0}…
 toast.no_prev = C'est le premier tome
 view.menu = Affichage ▾
 view.from_default = Utilisé : réglages par défaut

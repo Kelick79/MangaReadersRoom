@@ -160,6 +160,7 @@ set.save.open_folder = 打开数据文件夹
 toast.last_page = 最后一页
 toast.next = 最后一页 · 再翻一次打开下一卷：{0}
 toast.no_next = 最后一页 · 未找到下一卷
+toast.opening = 正在打开 {0}…
 toast.no_prev = 这是第一卷
 view.menu = 视图 ▾
 view.from_default = 当前：默认设置

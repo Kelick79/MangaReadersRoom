@@ -345,6 +345,51 @@ fn decode_jpeg(bytes: &[u8]) -> Option<Raw> {
     }
 }
 
+/// Shrink a picture by a whole factor, averaging each `k` x `k` block: the quick first
+/// step of making a cover out of a full-size page. Pictures that are not plain 8-bit
+/// grey or RGB come back as they are.
+pub fn box_reduce(img: image::DynamicImage, k: u32) -> image::DynamicImage {
+    use image::DynamicImage::{ImageLuma8, ImageRgb8};
+    if k < 2 {
+        return img;
+    }
+    let (w, h) = (img.width() / k, img.height() / k);
+    let channels = match &img {
+        ImageLuma8(_) => 1,
+        ImageRgb8(_) => 3,
+        _ => return img,
+    };
+    if w == 0 || h == 0 {
+        return img;
+    }
+    let src = img.as_bytes();
+    let (k, c) = (k as usize, channels);
+    let stride = img.width() as usize * c;
+    let mut out = vec![0u8; w as usize * h as usize * c];
+    let mut sums = vec![0u32; w as usize * c];
+    let half = (k * k / 2) as u32;
+    for (y, row) in out.chunks_exact_mut(w as usize * c).enumerate() {
+        sums.fill(0);
+        for line in src[y * k * stride..(y * k + k) * stride].chunks_exact(stride) {
+            for (sum, block) in sums.chunks_exact_mut(c).zip(line.chunks_exact(k * c)) {
+                for px in block.chunks_exact(c) {
+                    for (s, &v) in sum.iter_mut().zip(px) {
+                        *s += v as u32;
+                    }
+                }
+            }
+        }
+        for (o, s) in row.iter_mut().zip(&sums) {
+            *o = ((s + half) / (k * k) as u32) as u8;
+        }
+    }
+    if c == 1 {
+        ImageLuma8(image::GrayImage::from_raw(w, h, out).expect("size matches"))
+    } else {
+        ImageRgb8(image::RgbImage::from_raw(w, h, out).expect("size matches"))
+    }
+}
+
 fn rgb_to_rgba(rgb: &[u8]) -> Vec<u8> {
     let mut out = vec![0u8; rgb.len() / 3 * 4];
     for (o, i) in out.chunks_exact_mut(4).zip(rgb.chunks_exact(3)) {
@@ -693,6 +738,17 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn box_reduce_averages_blocks() {
+        let g = image::GrayImage::from_fn(7, 5, |x, y| image::Luma([if x < 2 && y < 2 { 100 } else { 0 }]));
+        let r = box_reduce(image::DynamicImage::ImageLuma8(g), 2);
+        assert_eq!((r.width(), r.height()), (3, 2));
+        assert_eq!(r.as_bytes(), &[100, 0, 0, 0, 0, 0]);
+        let c = image::RgbImage::from_fn(4, 4, |x, _| image::Rgb([if x < 2 { 10 } else { 30 }, 7, 0]));
+        let r = box_reduce(image::DynamicImage::ImageRgb8(c), 4);
+        assert_eq!(r.as_bytes(), &[20, 7, 0]);
     }
 
     #[test]

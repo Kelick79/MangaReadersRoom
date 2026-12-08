@@ -15,10 +15,26 @@ pub fn decode(bytes: &[u8]) -> (String, &'static str) {
     if let Ok(s) = std::str::from_utf8(bytes) {
         return (s.to_owned(), "UTF-8");
     }
-    let mut det = chardetng::EncodingDetector::new(chardetng::Iso2022JpDetection::Deny);
-    det.feed(bytes, true);
-    let enc = det.guess(None, chardetng::Utf8Detection::Allow);
-    let (text, _, _) = enc.decode(bytes);
+    // Guessing reads every byte through a dozen candidate decoders, so a 5 MB novel
+    // took half a second. A sample from where the text stops being plain ASCII says the
+    // same; the whole file is only read when that guess leaves broken characters.
+    const SAMPLE: usize = 128 * 1024;
+    let guess = |part: &[u8]| {
+        let mut det = chardetng::EncodingDetector::new(chardetng::Iso2022JpDetection::Deny);
+        det.feed(part, true);
+        det.guess(None, chardetng::Utf8Detection::Allow)
+    };
+    let start = bytes.iter().position(|b| !b.is_ascii()).unwrap_or(0);
+    let sample = &bytes[start..bytes.len().min(start + SAMPLE)];
+    let mut enc = guess(sample);
+    let (mut text, _, broken) = enc.decode(bytes);
+    if broken && sample.len() < bytes.len() {
+        let whole = guess(bytes);
+        if whole != enc {
+            enc = whole;
+            text = enc.decode(bytes).0;
+        }
+    }
     (text.into_owned(), enc.name())
 }
 
@@ -267,6 +283,23 @@ mod tests {
         }
         assert_eq!(decode(&b), ("안녕".to_string(), "UTF-16LE"));
         assert_eq!(decode("héllo".as_bytes()).1, "UTF-8");
+    }
+
+    #[test]
+    fn a_long_novel_is_guessed_from_a_sample() {
+        // plain ASCII first (a long licence header), Korean far beyond the sample
+        let body = "그날 밤, 하늘에는 별이 가득했다. 소년은 말없이 걷고 있었다.\r\n".repeat(8000);
+        let text = format!("{}{body}", "chapter list\r\n".repeat(30_000));
+        let (cp949, _, _) = encoding_rs::EUC_KR.encode(&text);
+        assert!(cp949.len() > 512 * 1024);
+        let (back, enc) = decode(&cp949);
+        assert_eq!(enc, "EUC-KR");
+        assert_eq!(back, text);
+        let line = "その夜、空には星が満ちていた。少年は黙って歩いていた。\r\n".repeat(8000);
+        let (sjis, _, _) = encoding_rs::SHIFT_JIS.encode(&line);
+        let (back, enc) = decode(&sjis);
+        assert_eq!(enc, "Shift_JIS");
+        assert_eq!(back, line);
     }
 
     #[test]

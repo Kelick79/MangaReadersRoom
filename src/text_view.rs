@@ -180,11 +180,10 @@ pub struct TextBook {
 }
 
 impl TextBook {
-    pub fn open(path: &Path, offset: usize) -> std::io::Result<Self> {
-        let bytes = std::fs::read(path)?;
-        let doc = TextDoc::from_bytes(&bytes);
+    /// A novel that was read and split into paragraphs already (on the opening thread).
+    pub fn from_doc(path: &Path, doc: TextDoc, offset: usize) -> Self {
         let pos = doc.from_offset(offset.min(doc.total_len()));
-        Ok(Self {
+        Self {
             path: path.to_path_buf(),
             doc,
             pos,
@@ -195,7 +194,7 @@ impl TextBook {
             show_toc: false,
             history: Vec::new(),
             atlas: None,
-        })
+        }
     }
 
     /// The paragraph before `p`, skipping blank ones, is a chapter heading.

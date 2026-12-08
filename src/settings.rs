@@ -349,6 +349,25 @@ pub struct Store {
     path: PathBuf,
 }
 
+/// Re-read every book's name. It is pure string work per book, so a large library is
+/// split over the cores: the library is on screen that much sooner.
+pub fn refresh_names(entries: &mut [crate::library::Entry]) {
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .min(8);
+    if threads < 2 || entries.len() < 512 {
+        entries.iter_mut().for_each(|e| e.refresh());
+        return;
+    }
+    let chunk = entries.len().div_ceil(threads);
+    std::thread::scope(|s| {
+        for part in entries.chunks_mut(chunk) {
+            s.spawn(move || part.iter_mut().for_each(|e| e.refresh()));
+        }
+    });
+}
+
 impl Store {
     pub fn load() -> Self {
         let path = data_dir().join("library.json");
@@ -363,9 +382,7 @@ impl Store {
         s.meta = crate::meta::MetaStore::load(&data_dir());
         s.path = path;
         // names are re-read on every start, so better naming rules apply to old libraries
-        for e in &mut s.entries {
-            e.refresh();
-        }
+        refresh_names(&mut s.entries);
         s.regroup();
         s
     }

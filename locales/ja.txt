@@ -160,6 +160,7 @@ set.save.open_folder = データフォルダを開く
 toast.last_page = 最後のページです
 toast.next = 最後のページです · もう一度めくると次の巻：{0}
 toast.no_next = 最後のページです · 次の巻が見つかりません
+toast.opening = {0} を開いています…
 toast.no_prev = 最初の巻です
 view.menu = 表示 ▾
 view.from_default = 適用中：既定の設定

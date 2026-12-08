@@ -26,6 +26,7 @@ use crate::text_view::{self, TextBook};
 use crate::ui_kit;
 use manga_readers_room::i18n::{self, t, tf};
 use manga_readers_room::library::Kind;
+use manga_readers_room::presence::{self, Place};
 use manga_readers_room::settings::UiTheme;
 use manga_readers_room::settings::{TextFont, TextTheme};
 
@@ -62,6 +63,94 @@ struct Book {
     /// Look at the first page sizes once and switch a webtoon to scroll mode (only when
     /// neither the series nor the book has a layout of its own).
     detect_webtoon: bool,
+}
+
+/// A book being read from disk on its own thread, so a slow, sleeping or unplugged
+/// drive never freezes the window.
+struct Opening {
+    rx: std::sync::mpsc::Receiver<Opened>,
+    title: String,
+    since: Instant,
+}
+
+/// What the opening thread is asked to do. Everything it needs is copied in, so it
+/// never touches the library.
+struct OpenRequest {
+    path: PathBuf,
+    jump: Option<(usize, usize)>,
+    /// Opened from the library: when the book is not there, look at its folder (and the
+    /// drive's serial number) to say why, instead of just failing.
+    check: Option<(PathBuf, Option<u32>)>,
+    /// The archive's volume folders, when they are known already.
+    volumes: Option<Vec<String>>,
+    /// The volume the reader was in last.
+    prefer: Option<PathBuf>,
+}
+
+enum Loaded {
+    Text(manga_readers_room::text::TextDoc),
+    Pages(Box<dyn PageSource>, usize),
+}
+
+struct Opened {
+    asked: PathBuf,
+    /// The book itself, or the volume inside the archive that was opened.
+    path: PathBuf,
+    /// The volume folders of `asked`, when it is an archive.
+    volumes: Option<Vec<String>>,
+    jump: Option<(usize, usize)>,
+    /// The book was not found: how its folder looks right now.
+    gone: Option<Place>,
+    result: std::io::Result<Loaded>,
+}
+
+/// The disk work of opening a book. Runs on its own thread.
+fn load_book(r: OpenRequest) -> Opened {
+    let name = |p: &Path| {
+        p.file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default()
+            .to_string()
+    };
+    if let Some((dir, serial)) = &r.check
+        && !library::book_exists(&r.path)
+    {
+        return Opened {
+            gone: Some(presence::place(dir, *serial)),
+            result: Err(std::io::ErrorKind::NotFound.into()),
+            path: r.path.clone(),
+            asked: r.path,
+            volumes: None,
+            jump: r.jump,
+        };
+    }
+    // an archive of volume folders opens at the volume being read, else the first
+    let volumes = (source::has_ext(&name(&r.path), source::ARCHIVE_EXTS) && r.path.is_file())
+        .then(|| {
+            r.volumes
+                .unwrap_or_else(|| source::archive_volumes(&r.path).unwrap_or_default())
+        });
+    let path = match &volumes {
+        Some(v) if !v.is_empty() => r
+            .prefer
+            .filter(|p| v.iter().any(|f| r.path.join(f) == *p))
+            .unwrap_or_else(|| r.path.join(&v[0])),
+        _ => r.path.clone(),
+    };
+    let result = if source::has_ext(&name(&path), &["txt"]) {
+        std::fs::read(&path)
+            .map(|b| Loaded::Text(manga_readers_room::text::TextDoc::from_bytes(&b)))
+    } else {
+        source::open(&path).map(|(src, start)| Loaded::Pages(src, start))
+    };
+    Opened {
+        asked: r.path,
+        path,
+        volumes,
+        jump: r.jump,
+        gone: None,
+        result,
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -114,6 +203,11 @@ pub struct App {
     started: Option<Instant>,
     /// A page turn whose spread is not on screen yet (for the log).
     turn_wait: Option<Instant>,
+    ctx: egui::Context,
+    /// The book being opened, while its drive is slow to answer.
+    opening: Option<Opening>,
+    /// The next `open` comes from the library: a missing book says why.
+    open_checked: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -206,6 +300,9 @@ impl App {
             meta: Default::default(),
             started: Some(started),
             turn_wait: None,
+            ctx: cc.egui_ctx.clone(),
+            opening: None,
+            open_checked: false,
         };
         app.meta_start(&cc.egui_ctx);
         if let Some(p) = initial {
@@ -223,46 +320,115 @@ impl App {
         Ok(app)
     }
 
+    /// Open a book. The disk work runs on its own thread; a drive that answers at once
+    /// (nearly always) is waited for, so the book is there in the same frame. A slow,
+    /// sleeping or unplugged drive leaves the window alive with "Opening …" instead.
     fn open(&mut self, path: &Path) {
-        // an archive of volume folders opens at the volume being read, else the first
-        let volume = self.archive_volume(path);
-        let path = volume.as_deref().unwrap_or(path);
         self.save_book();
-        // reading a book takes it off "보기 예약"
-        self.store.queue.retain(|q| q != path);
         self.next_armed = None;
         self.toast = None;
-        let is_text = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| source::has_ext(n, &["txt"]));
-        let from_start = self.store.view.resume == Resume::FromStart;
-        let jump = self.jump.take();
-        if is_text {
-            let saved = self
-                .store
-                .books
-                .get(&Store::key(path))
-                .map(|b| b.text_offset)
-                .filter(|_| !from_start)
-                .unwrap_or(0);
-            let saved = jump.map(|j| j.1).unwrap_or(saved);
-            match TextBook::open(path, saved) {
-                Ok(t) => {
-                    self.store.remember(&t.path, Kind::Novel);
-                    self.text = Some(t);
-                    self.book = None;
-                    self.error = None;
-                    self.dirty = true;
-                    self.view = View::Reader;
-                    self.opened_at = Instant::now();
-                }
-                Err(e) => self.error = Some(e.to_string()),
+        let check = std::mem::take(&mut self.open_checked).then(|| {
+            let root = self.store.roots.iter().find(|r| path.starts_with(r));
+            let dir = root
+                .map(PathBuf::as_path)
+                .or(path.parent())
+                .unwrap_or(path)
+                .to_path_buf();
+            let serial = self.store.root_serials.get(&Store::key(&dir)).copied();
+            (dir, serial)
+        });
+        let volumes = self.store.archives.get(&Store::key(path)).cloned();
+        let prefer = volumes.as_ref().and_then(|vols| {
+            let last = |p: &PathBuf| {
+                self.store
+                    .books
+                    .get(&Store::key(p))
+                    .map(|b| b.last_opened)
+                    .unwrap_or(0)
+            };
+            vols.iter()
+                .map(|f| path.join(f))
+                .max_by_key(|p| last(p))
+                .filter(|p| last(p) > 0)
+        });
+        let request = OpenRequest {
+            path: path.to_path_buf(),
+            jump: self.jump.take(),
+            check,
+            volumes,
+            prefer,
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ctx = self.ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(load_book(request));
+            ctx.request_repaint();
+        });
+        // Before the first frame (a book opened from Explorer) wait a little longer:
+        // better a moment more than the library flashing by.
+        let wait = if self.started.is_some() { 250 } else { 40 };
+        match rx.recv_timeout(Duration::from_millis(wait)) {
+            Ok(opened) => self.finish_open(opened),
+            Err(_) => {
+                self.opening = Some(Opening {
+                    rx,
+                    title: library::display_title(path),
+                    since: Instant::now(),
+                })
             }
+        }
+    }
+
+    /// The book came off the disk (or did not): show it.
+    fn finish_open(&mut self, o: Opened) {
+        self.opening = None;
+        if let Some(place) = o.gone {
+            self.book_gone(&o.asked, place);
             return;
         }
-        match source::open(path) {
-            Ok((src, start)) if !src.is_empty() => {
+        if let Some(vols) = &o.volumes {
+            self.store
+                .archives
+                .entry(Store::key(&o.asked))
+                .or_insert_with(|| vols.clone());
+            // every volume joins the library, so "next volume" finds them
+            for f in vols {
+                self.store.remember(&o.asked.join(f), Kind::Comic);
+            }
+            if !vols.is_empty() {
+                self.store.entries.retain(|e| e.path != o.asked);
+                self.store.touch();
+            }
+        }
+        let path = o.path.as_path();
+        // the book on screen may have moved on while this one was being read
+        if self.dirty {
+            self.save_book();
+        }
+        // reading a book takes it off "보기 예약"
+        self.store.queue.retain(|q| q != path);
+        let from_start = self.store.view.resume == Resume::FromStart;
+        let jump = o.jump;
+        match o.result {
+            Ok(Loaded::Text(doc)) => {
+                let saved = self
+                    .store
+                    .books
+                    .get(&Store::key(path))
+                    .map(|b| b.text_offset)
+                    .filter(|_| !from_start)
+                    .unwrap_or(0);
+                let saved = jump.map(|j| j.1).unwrap_or(saved);
+                let t = TextBook::from_doc(path, doc, saved);
+                self.store.remember(&t.path, Kind::Novel);
+                self.text = Some(t);
+                self.book = None;
+                self.error = None;
+                self.dirty = true;
+                self.view = View::Reader;
+                self.opened_at = Instant::now();
+            }
+            Ok(Loaded::Pages(src, start)) if !src.is_empty() => {
                 let src: Arc<dyn PageSource> = Arc::from(src);
                 // Whether a new PDF is really a text book is checked in the background,
                 // so opening never waits on it.
@@ -328,7 +494,9 @@ impl App {
                 self.view = View::Reader;
                 self.opened_at = Instant::now();
             }
-            Ok(_) => self.error = Some(tf("err.no_images", &[&path.display().to_string()])),
+            Ok(Loaded::Pages(..)) => {
+                self.error = Some(tf("err.no_images", &[&path.display().to_string()]))
+            }
             Err(e) => self.error = Some(e.to_string()),
         }
     }
@@ -579,40 +747,6 @@ impl App {
                 }
             }
         }
-    }
-
-    fn archive_volume(&mut self, path: &Path) -> Option<PathBuf> {
-        let name = path.file_name()?.to_str()?;
-        if !source::has_ext(name, source::ARCHIVE_EXTS) || !path.is_file() {
-            return None;
-        }
-        let key = Store::key(path);
-        let vols = match self.store.archives.get(&key) {
-            Some(v) => v.clone(),
-            None => {
-                let v = source::archive_volumes(path).unwrap_or_default();
-                self.store.archives.insert(key, v.clone());
-                v
-            }
-        };
-        let paths: Vec<PathBuf> = vols.iter().map(|f| path.join(f)).collect();
-        // every volume joins the library, so "next volume" finds them
-        for p in &paths {
-            self.store.remember(p, Kind::Comic);
-        }
-        if !paths.is_empty() {
-            self.store.entries.retain(|e| e.path != path);
-            self.store.touch();
-        }
-        let last = |p: &PathBuf| {
-            self.store
-                .books
-                .get(&Store::key(p))
-                .map(|b| b.last_opened)
-                .unwrap_or(0)
-        };
-        let best = paths.iter().max_by_key(|p| last(p)).filter(|p| last(p) > 0);
-        best.or(paths.first()).cloned()
     }
 
     /// The bookmark on the page (spread) or text screen now showing, if any.
@@ -973,6 +1107,7 @@ impl App {
                 }
             }
             Action::Library => {
+                self.opening = None;
                 self.save_book();
                 self.book = None;
                 self.text = None;
@@ -1916,6 +2051,37 @@ impl App {
         }
     }
 
+    /// "Opening …" once a book has kept the reader waiting for a moment.
+    fn opening_notice(&mut self, ctx: &egui::Context) {
+        let Some(o) = &self.opening else { return };
+        const QUIET: Duration = Duration::from_millis(300);
+        let waited = o.since.elapsed();
+        if waited < QUIET {
+            ctx.request_repaint_after(QUIET - waited);
+            return;
+        }
+        egui::Area::new(egui::Id::unique("opening"))
+            .anchor(egui::Align2::CENTER_BOTTOM, Vec2::new(0.0, -28.0))
+            .order(egui::Order::Tooltip)
+            .interactable(false)
+            .show(ctx, |ui| {
+                egui::Frame::NONE
+                    .fill(Color32::from_black_alpha(200))
+                    .corner_radius(12)
+                    .inner_margin(egui::Margin::symmetric(16, 9))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.add(egui::Spinner::new().size(14.0).color(Color32::WHITE));
+                            ui.label(
+                                egui::RichText::new(tf("toast.opening", &[&o.title]))
+                                    .color(Color32::WHITE)
+                                    .size(15.0),
+                            );
+                        });
+                    });
+            });
+    }
+
     fn handle_library_input(&mut self, ctx: &egui::Context) {
         let mut actions = Vec::new();
         let popup_open = egui::Popup::is_any_open(ctx);
@@ -2090,6 +2256,13 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let frame_start = Instant::now();
+        if let Some(o) = &self.opening {
+            match o.rx.try_recv() {
+                Ok(opened) => self.finish_open(opened),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.opening = None,
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
         self.pump_events();
         if self.view == View::Library {
             self.handle_library_input(&ctx);
@@ -2130,6 +2303,7 @@ impl eframe::App for App {
         } else {
             self.reader(ui);
         }
+        self.opening_notice(&ctx);
         self.settings_window(&ctx);
         if self.show_help {
             help_window(&ctx, &mut self.show_help);

@@ -160,6 +160,7 @@ set.save.open_folder = Datenordner öffnen
 toast.last_page = Letzte Seite
 toast.next = Letzte Seite · noch einmal blättern öffnet: {0}
 toast.no_next = Letzte Seite · kein nächster Band gefunden
+toast.opening = {0} wird geöffnet …
 toast.no_prev = Das ist der erste Band
 view.menu = Ansicht ▾
 view.from_default = Aktiv: Standardeinstellungen

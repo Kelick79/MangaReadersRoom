@@ -1,5 +1,7 @@
 //! `cargo run --release --example perf_bench -- decode <book> [pages]`
 //! `cargo run --release --example perf_bench -- store <paths.tsv>`
+//! `cargo run --release --example perf_bench -- covers <library folder>`
+//! `cargo run --release --example perf_bench -- text <novel.txt>`
 //! Times the hot paths without a window: page decode (split into stages) and the
 //! library store at the size of a real collection.
 
@@ -16,6 +18,30 @@ fn main() {
     match args.get(1).map(|s| s.as_str()) {
         Some("decode") => decode_bench(&args[2], args.get(3).and_then(|s| s.parse().ok())),
         Some("store") => store_bench(&args[2]),
+        // a library.json holding every book of a path list, for timing the library screen
+        Some("mkstore") => {
+            let store = store_from(&args[2]);
+            std::fs::write(&args[3], serde_json::to_vec(&store).unwrap()).unwrap();
+        }
+        Some("text") => {
+            let bytes = std::fs::read(&args[2]).unwrap();
+            let t = Instant::now();
+            let n = 5;
+            for _ in 0..n {
+                let doc = manga_readers_room::text::TextDoc::from_bytes(&bytes);
+                std::hint::black_box(doc);
+            }
+            let doc = manga_readers_room::text::TextDoc::from_bytes(&bytes);
+            println!(
+                "novel: {} KB, {} paragraphs, {} chapters, {}: read into pages in {:.1} ms",
+                bytes.len() / 1024,
+                doc.paras.len(),
+                doc.chapters.len(),
+                doc.encoding,
+                ms(t.elapsed()) / n as f64
+            );
+        }
+        Some("covers") => covers_bench(&args[2]),
         // a library.json whose only library folder is <root>, for timing the app itself
         Some("mklib") => {
             let mut store = manga_readers_room::settings::Store::default();
@@ -57,12 +83,9 @@ fn decode_bench(book: &str, pages: Option<usize>) {
     );
 }
 
-/// Builds a library from a list of real paths ("file|dir \t path" lines) and times what
-/// the app does with it on start, on every save and when the shelf is rebuilt.
-fn store_bench(tsv: &str) {
+fn store_from(tsv: &str) -> manga_readers_room::settings::Store {
     use manga_readers_room::library::{Entry, Kind};
     use manga_readers_room::settings::{BookState, Store};
-    use manga_readers_room::shelf;
     let text = std::fs::read_to_string(tsv).unwrap();
     let mut store = Store::default();
     for line in text.lines() {
@@ -91,6 +114,15 @@ fn store_bench(tsv: &str) {
         }
     }
     store.regroup();
+    store
+}
+
+/// Builds a library from a list of real paths ("file|dir \t path" lines) and times what
+/// the app does with it on start, on every save and when the shelf is rebuilt.
+fn store_bench(tsv: &str) {
+    use manga_readers_room::settings::Store;
+    use manga_readers_room::shelf;
+    let mut store = store_from(tsv);
     println!("{} books", store.entries.len());
     let time = |name: &str, f: &mut dyn FnMut()| {
         let t = Instant::now();
@@ -109,9 +141,7 @@ fn store_bench(tsv: &str) {
         let _: Store = serde_json::from_slice(&bytes).unwrap();
     });
     time("start: re-read names", &mut || {
-        for e in &mut store.entries {
-            e.refresh();
-        }
+        manga_readers_room::settings::refresh_names(&mut store.entries)
     });
     time("start: regroup", &mut || store.regroup());
     let mut idx = shelf::Index::build(&store);
@@ -127,4 +157,27 @@ fn store_bench(tsv: &str) {
     time("shelf: page (search)", &mut || {
         let _ = shelf::page(&store, &idx, &q);
     });
+}
+
+/// Cover thumbnails for every book in a folder, one after another (the app runs a few
+/// of these side by side).
+fn covers_bench(dir: &str) {
+    let found = manga_readers_room::library::scan(std::path::Path::new(dir), 6);
+    let t = Instant::now();
+    let (mut n, mut bytes, mut worst) = (0, 0, Duration::ZERO);
+    for (p, _, _) in &found {
+        let t1 = Instant::now();
+        if let Some(b) = manga_readers_room::library::make_thumbnail(p, 360) {
+            n += 1;
+            bytes += b.len();
+        }
+        worst = worst.max(t1.elapsed());
+    }
+    println!(
+        "{n} covers of {} books: {:.2} ms each (worst {:.1}), {} KB each",
+        found.len(),
+        ms(t.elapsed()) / n.max(1) as f64,
+        ms(worst),
+        bytes / n.max(1) / 1024
+    );
 }
