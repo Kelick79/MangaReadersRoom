@@ -172,11 +172,18 @@ If you would like to help keep it going, you can
 
 ## Licence
 
-Manga Readers Room is proprietary, source-available software: © 2026
-Kelick - Directed by Human, all rights reserved. You may read the source, but
-copying it, building it for distribution, or publishing builds or store
-listings needs written permission. See [LICENSE](LICENSE). Third-party
-components keep their own licences: see
+Manga Readers Room is free software: © 2026 Kelick - Directed by Human,
+licensed under the [GNU General Public License v3.0 or later](LICENSE). You may
+use, study, share and change it under that licence's terms. The source for every
+release is the matching tag in this repository.
+
+Under section 7(e) of the licence, the name "Manga Readers Room" and its icon
+are not licensed for use as the name or icon of another product: a modified
+version should go by a different name.
+
+Versions up to 0.4.3 were published under a proprietary source-available
+licence; from the commit that adds this text on, the code is GPL-3.0-or-later.
+Third-party components keep their own licences: see
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Credits

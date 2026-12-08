@@ -9,6 +9,11 @@ version adds features and a patch version polishes them.
 
 ## [Unreleased]
 
+### Changed
+- **Manga Readers Room is now free software under the GNU GPL v3.0 or later.**
+  Earlier versions were source-available with all rights reserved. The name
+  and icon stay reserved for this app (GPL section 7(e)).
+
 ### Added
 - Settings › General › About: version, a link to the website, and a link to
   support development. Supporting is optional and unlocks nothing.
