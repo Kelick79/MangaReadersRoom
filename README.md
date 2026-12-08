@@ -67,8 +67,9 @@ is saved on every page. Nothing extra to install, nothing left behind.
 - **Bookmarks**: B while reading; the Bookmarks shelf opens the book at that
   page.
 - **Book information** (off until you turn it on): genres, tags, authors,
-  status, original title and synopsis for each series from AniList, MangaUpdates and
-  Open Library, with no account or key. Filter by genre and tag; unsure
+  status, original title and synopsis for each series from AniList, MangaUpdates,
+  Open Library and (for novels and general books) Wikipedia + Wikidata, with no
+  account or key. Filter by genre and tag; unsure
   matches wait on a "Needs a look" shelf. Optional AI help through your own
   Claude Code or Codex CLI (each shown with its install status and a
   connection test in Settings; point to it by hand if it lives somewhere unusual) picks among database results, never invents
@@ -192,5 +193,7 @@ Third-party components keep their own licences: see
   <https://ridicorp.com/ridibatang/>, under the SIL Open Font License 1.1.
 - PDF pages that are not plain scans are rendered by **pdfium**.
 - Book information comes from [AniList](https://anilist.co),
-  [MangaUpdates](https://www.mangaupdates.com) and
-  [Open Library](https://openlibrary.org).
+  [MangaUpdates](https://www.mangaupdates.com),
+  [Open Library](https://openlibrary.org),
+  [Wikidata](https://www.wikidata.org) (CC0) and
+  [Wikipedia](https://www.wikipedia.org) (synopses, CC BY-SA 4.0, credited in the app).

@@ -1,0 +1,20 @@
+{"entities":{
+ "Q900001":{"type":"item","id":"Q900001",
+  "labels":{"ko":{"language":"ko","value":"등불 아래의 서고"},"en":{"language":"en","value":"The Archive Under the Lamp"},"ja":{"language":"ja","value":"灯の下の書庫"}},
+  "aliases":{"ko":[{"language":"ko","value":"등불서고"}]},
+  "claims":{
+   "P31":[{"mainsnak":{"snaktype":"value","property":"P31","datavalue":{"value":{"entity-type":"item","numeric-id":8261,"id":"Q8261"},"type":"wikibase-entityid"}},"type":"statement","rank":"normal"}],
+   "P1476":[{"mainsnak":{"snaktype":"value","property":"P1476","datavalue":{"value":{"text":"灯の下の書庫","language":"ja"},"type":"monolingualtext"}},"type":"statement","rank":"normal"}],
+   "P50":[{"mainsnak":{"snaktype":"value","property":"P50","datavalue":{"value":{"entity-type":"item","numeric-id":900010,"id":"Q900010"},"type":"wikibase-entityid"}},"type":"statement","rank":"normal"}],
+   "P136":[{"mainsnak":{"snaktype":"value","property":"P136","datavalue":{"value":{"entity-type":"item","numeric-id":900011,"id":"Q900011"},"type":"wikibase-entityid"}},"type":"statement","rank":"normal"},
+           {"mainsnak":{"snaktype":"value","property":"P136","datavalue":{"value":{"entity-type":"item","numeric-id":900012,"id":"Q900012"},"type":"wikibase-entityid"}},"type":"statement","rank":"normal"}],
+   "P577":[{"mainsnak":{"snaktype":"value","property":"P577","datavalue":{"value":{"time":"+2001-03-01T00:00:00Z","precision":11},"type":"time"}},"type":"statement","rank":"normal"},
+           {"mainsnak":{"snaktype":"value","property":"P577","datavalue":{"value":{"time":"+1998-00-00T00:00:00Z","precision":9},"type":"time"}},"type":"statement","rank":"normal"}],
+   "P495":[{"mainsnak":{"snaktype":"value","property":"P495","datavalue":{"value":{"entity-type":"item","numeric-id":17,"id":"Q17"},"type":"wikibase-entityid"}},"type":"statement","rank":"normal"}]
+  },
+  "sitelinks":{"kowiki":{"site":"kowiki","title":"등불 아래의 서고 (소설)"},"enwiki":{"site":"enwiki","title":"The Archive Under the Lamp"}}},
+ "Q900002":{"type":"item","id":"Q900002",
+  "labels":{"ko":{"language":"ko","value":"등불 아래의 서고"}},
+  "claims":{"P31":[{"mainsnak":{"snaktype":"value","property":"P31","datavalue":{"value":{"entity-type":"item","numeric-id":11424,"id":"Q11424"},"type":"wikibase-entityid"}},"type":"statement","rank":"normal"}]},
+  "sitelinks":{}}
+}}

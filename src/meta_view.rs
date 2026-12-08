@@ -36,6 +36,9 @@ pub enum MetaAct {
 }
 
 /// The information window for one series.
+/// How long the info window shows "찾는 중…" before saying it found nothing yet.
+const SEARCH_PATIENCE: std::time::Duration = std::time::Duration::from_secs(60);
+
 pub struct InfoWin {
     pub group: String,
     pub name: String,
@@ -515,15 +518,30 @@ impl LibraryView {
                             .color(l.dim),
                     );
                 }
-                if store.meta.progress.total > 0 && !store.meta.progress.offline {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
+                // only this series' own search: the library's background lookup shows
+                // its progress on the shelf, not here
+                if let Some(since) = store.meta.searching.get(&w.group) {
+                    if since.elapsed() < SEARCH_PATIENCE {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label(
+                                egui::RichText::new(t("meta.searching"))
+                                    .size(12.0)
+                                    .color(l.dim),
+                            );
+                        });
+                        ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+                    } else {
                         ui.label(
-                            egui::RichText::new(t("meta.searching"))
+                            egui::RichText::new(t("meta.search_slow"))
                                 .size(12.0)
                                 .color(l.dim),
                         );
-                    });
+                    }
+                } else if let Some((g, note)) = &store.meta.search_note
+                    && *g == w.group
+                {
+                    ui.label(egui::RichText::new(note).size(12.0).color(l.dim));
                 }
                 ui.add_space(8.0);
                 if let Some(m) = &m
@@ -690,6 +708,10 @@ fn synopsis(
     let lang = manga_readers_room::i18n::current().code;
     let busy_desc = store.meta.describing.as_deref() == Some(w.group.as_str());
     let header = match &m.description_source {
+        // Wikipedia's text is CC BY-SA: name the licence with the source
+        Some(src) if src == "Wikipedia" => {
+            format!("{} · Wikipedia (CC BY-SA 4.0)", t("meta.synopsis"))
+        }
         Some(src) => format!("{} · {}", t("meta.synopsis"), src),
         None => t("meta.synopsis").to_string(),
     };

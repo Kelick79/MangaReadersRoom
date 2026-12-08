@@ -6,6 +6,7 @@ fn main() {
     for (name, r) in [
         ("AniList", sources::anilist_search(&q)),
         ("MangaUpdates", sources::mangaupdates_search(&q)),
+        ("Wikipedia+Wikidata", sources::wikidata_search(&q)),
     ] {
         match r {
             Ok(c) => {
@@ -16,5 +17,10 @@ fn main() {
             }
             Err(e) => println!("{name}: {e:?}"),
         }
+    }
+    if let Ok(c) = sources::wikidata_search(&q)
+        && let Some(first) = c.first()
+    {
+        println!("synopsis: {:?}", sources::wiki_synopsis(first).map(|s| s.0.chars().take(120).collect::<String>()));
     }
 }

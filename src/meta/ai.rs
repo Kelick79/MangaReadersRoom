@@ -373,13 +373,15 @@ pub fn prompt(asks: &[Ask]) -> String {
         })
         .collect();
     format!(
-        "You match comic and novel series names from a personal e-book library to database \
+        "You match comic, novel and book series names from a personal e-book library to database \
 entries. The names come from file and folder names and may be in Korean, Japanese or English, \
 abbreviated, or carry noise words.\n\
 For each item choose the candidate (by k) that is the same work and the same kind (a novel \
 is not its manga adaptation). If no candidate is clearly the same work, give a better search \
-query instead (the official title in Japanese, romaji or English, as you know it), or null if \
-you do not know one. Never guess a candidate you are unsure of.\n\
+query instead: the work's official title as published in its original language, or its \
+English title (for a Korean or translated name of a novel or general book, the original or \
+English title), or null if you do not know one. Only give a title you are sure exists; \
+the app looks it up and takes every fact from the databases. Never guess a candidate you are unsure of.\n\
 Reply with JSON only, no prose: an array of objects \
 {{\"i\": <item>, \"pick\": <k or null>, \"query\": <string or null>}}.\n\nItems:\n{}",
         serde_json::to_string(&items).unwrap_or_default()
@@ -470,6 +472,12 @@ fn command(cli: &Cli, model: &str, lean: bool) -> Command {
                     "--system-prompt",
                     SYSTEM,
                 ]);
+                // claude.ai connectors (Notion, Slack…), memory files, update checks and
+                // telemetry are not needed for one short answer
+                c.env("ENABLE_CLAUDEAI_MCP_SERVERS", "false")
+                    .env("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1")
+                    .env("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1")
+                    .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
             }
         }
         CliKind::Codex => {
@@ -653,7 +661,33 @@ pub fn settle(cli: &Cli, model: &str, asks: &[Ask]) -> Result<Vec<Answer>, AiErr
 }
 
 /// A tiny call to check that the CLI answers (Options → "AI 연결 시험").
-pub fn check(cli: &Cli, model: &str) -> Result<Duration, AiError> {
+/// How long a connection test took: in all, and (when the CLI reports it, as Claude Code
+/// does) how much of that was the model answering; the rest is the CLI starting up.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Timing {
+    pub total: Duration,
+    pub model: Option<Duration>,
+}
+
+impl Timing {
+    /// The CLI's own share (start-up, loading, sending): total minus the model's.
+    pub fn cli(&self) -> Option<Duration> {
+        self.model.map(|m| self.total.saturating_sub(m))
+    }
+}
+
+/// Claude Code's JSON envelope: the time spent waiting on the API.
+fn api_time(kind: CliKind, out: &str) -> Option<Duration> {
+    if kind != CliKind::Claude {
+        return None;
+    }
+    let v: serde_json::Value = serde_json::from_str(out.trim()).ok()?;
+    v.get("duration_api_ms")
+        .and_then(|x| x.as_f64())
+        .map(|ms| Duration::from_millis(ms.max(0.0) as u64))
+}
+
+pub fn check(cli: &Cli, model: &str) -> Result<Timing, AiError> {
     let t = Instant::now();
     let out = run(
         cli,
@@ -667,7 +701,13 @@ pub fn check(cli: &Cli, model: &str) -> Result<Duration, AiError> {
         candidates: vec![Candidate::default()],
     }];
     match parse_answers(&text_of(cli.kind, &out), &asks) {
-        Some(a) if a == vec![Answer::Pick(0)] => Ok(t.elapsed()),
+        Some(a) if a == vec![Answer::Pick(0)] => {
+            let total = t.elapsed();
+            Ok(Timing {
+                total,
+                model: api_time(cli.kind, &out).filter(|m| *m <= total),
+            })
+        }
         _ => Err(AiError::BadAnswer),
     }
 }
@@ -702,6 +742,18 @@ mod tests {
         };
         assert!(check(&cli, "haiku").is_ok());
         assert!(PLAIN.lock().unwrap().contains(&fake));
+    }
+
+    #[test]
+    fn claude_reports_model_time() {
+        let out = r#"{"type":"result","result":"x","duration_ms":4200,"duration_api_ms":1800}"#;
+        assert_eq!(api_time(CliKind::Claude, out), Some(Duration::from_millis(1800)));
+        assert_eq!(api_time(CliKind::Codex, out), None);
+        let t = Timing {
+            total: Duration::from_millis(5000),
+            model: Some(Duration::from_millis(1800)),
+        };
+        assert_eq!(t.cli(), Some(Duration::from_millis(3200)));
     }
 
     #[test]
