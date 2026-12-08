@@ -586,7 +586,11 @@ fn general_tab(ui: &mut egui::Ui, st: &mut SettingsUi, store: &mut Store, out: &
                 {
                     out.requests.push(Request::Relocate(r.clone()));
                 }
-                let n = store.entries.iter().filter(|e| e.path.starts_with(r)).count();
+                let n = store
+                    .entries
+                    .iter()
+                    .filter(|e| e.path.starts_with(r))
+                    .count();
                 let n = n.to_string();
                 let asking = st.confirm_forget.as_ref() == Some(r);
                 let label = if asking {
@@ -613,6 +617,35 @@ fn general_tab(ui: &mut egui::Ui, st: &mut SettingsUi, store: &mut Store, out: &
     if ui.button(t("lib.add_folder")).clicked() {
         out.requests.push(Request::AddRoot);
     }
+    about_section(ui);
+}
+
+/// The project site. The support link goes to a section there rather than to a
+/// payment page, so the way to support can change without a new release.
+const SITE_URL: &str = "https://kelick79.github.io/MangaReadersRoom/";
+const SUPPORT_URL: &str = "https://kelick79.github.io/MangaReadersRoom/#support";
+
+/// Version, author, the website and a way to support development. Support unlocks
+/// nothing: every feature is free (Store policy 10.8 keeps donations reward-free).
+fn about_section(ui: &mut egui::Ui) {
+    ui_kit::section(ui, t("set.sec.about"));
+    let version = concat!(
+        "v",
+        env!("CARGO_PKG_VERSION"),
+        " · ",
+        env!("CARGO_PKG_AUTHORS")
+    );
+    ui_kit::row(ui, "Manga Readers Room", Some(version), |ui| {
+        ui.hyperlink_to(t("set.about.site"), SITE_URL);
+    });
+    ui_kit::row(
+        ui,
+        t("set.about.support"),
+        Some(t("set.about.support_desc")),
+        |ui| {
+            ui.hyperlink_to(t("set.about.support_link"), SUPPORT_URL);
+        },
+    );
 }
 
 fn fit_name(f: Fit) -> &'static str {

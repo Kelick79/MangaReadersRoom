@@ -164,6 +164,12 @@ Microsoft Store packaging is described in [docs/STORE.md](docs/STORE.md).
   description and feature bullets for README, releases and the Store.
   Update both with every release.
 
+## Support
+
+Manga Readers Room is free, with no ads, and supporting it unlocks nothing.
+If you would like to help keep it going, you can
+[sponsor its development on GitHub](https://github.com/sponsors/Kelick79).
+
 ## Licence
 
 Manga Readers Room is proprietary, source-available software: © 2026

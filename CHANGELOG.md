@@ -9,6 +9,10 @@ version adds features and a patch version polishes them.
 
 ## [Unreleased]
 
+### Added
+- Settings › General › About: version, a link to the website, and a link to
+  support development. Supporting is optional and unlocks nothing.
+
 Planned next: automatic two-page pairing suggestions, reading history.
 
 ## [0.4.3] - 2026-12-08
