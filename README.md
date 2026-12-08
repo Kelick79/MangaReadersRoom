@@ -16,7 +16,7 @@ is saved on every page. Nothing extra to install, nothing left behind.
 
 [![Manga Readers Room library](docs/images/library-night.webp)](https://kelick79.github.io/MangaReadersRoom/)
 
-## Features (v0.4.3)
+## Features (v0.4.4)
 
 - **Japanese manga mode**: right-to-left, two-page spreads, cover alone.
   Wide pages are shown alone automatically; one key fixes pairs that are
