@@ -874,7 +874,10 @@ fn cli_card(
                 ui.add_space(8.0);
                 match &seen {
                     Some((_, path, version)) => {
-                        let v = version.clone().unwrap_or_default();
+                        let mut v = version.clone().unwrap_or_default();
+                        if !store.meta_prefs.path_mut(kind).trim().is_empty() {
+                            v = format!("{v} · {}", t("set.info.custom_path"));
+                        }
                         ui.label(
                             egui::RichText::new(tf("set.info.cli_installed", &[&v]))
                                 .size(12.0)
@@ -890,6 +893,38 @@ fn cli_card(
                         );
                     }
                 }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    // a chosen file shows "Automatic" to undo it, else "Choose file…"
+                    if !store.meta_prefs.path_mut(kind).trim().is_empty() {
+                        if ui
+                            .small_button(t("set.info.auto_path"))
+                            .on_hover_text(format!(
+                                "{}\n{}",
+                                t("set.info.auto_path_tip"),
+                                store.meta_prefs.path_mut(kind)
+                            ))
+                            .clicked()
+                        {
+                            store.meta_prefs.path_mut(kind).clear();
+                            out.requests.push(Request::MetaPrefsChanged);
+                            out.requests.push(Request::MetaRedetect);
+                        }
+                    } else if ui
+                        .small_button(t("set.info.pick_path"))
+                        .on_hover_text(t("set.info.pick_path_tip"))
+                        .clicked()
+                    {
+                        let mut dlg = rfd::FileDialog::new();
+                        if cfg!(windows) {
+                            dlg = dlg.add_filter("CLI", &["exe", "cmd", "bat"]);
+                        }
+                        if let Some(f) = dlg.pick_file() {
+                            *store.meta_prefs.path_mut(kind) = f.display().to_string();
+                            out.requests.push(Request::MetaPrefsChanged);
+                            out.requests.push(Request::MetaRedetect);
+                        }
+                    }
+                });
             });
             if seen.is_some() {
                 ui.horizontal(|ui| {
@@ -918,6 +953,16 @@ fn cli_card(
                     });
                     if store.meta.checking == Some(kind) {
                         ui.spinner();
+                        let secs = store
+                            .meta
+                            .checking_since
+                            .map_or(0, |t| t.elapsed().as_secs());
+                        ui.label(
+                            egui::RichText::new(tf("set.info.checking_secs", &[&secs.to_string()]))
+                                .size(12.0)
+                                .color(p.dim),
+                        );
+                        ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
                     }
                 });
                 if let Some((ok, msg)) = store.meta.cli_checks.get(&kind) {
@@ -938,6 +983,14 @@ fn cli_card(
                 if ui.link(label).on_hover_text(&url).clicked() {
                     ai::open_link(&url);
                 }
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(t("set.info.missing_hint"))
+                            .size(12.0)
+                            .color(p.dim),
+                    )
+                    .wrap(),
+                );
             }
         });
 }

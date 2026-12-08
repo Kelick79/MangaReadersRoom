@@ -286,6 +286,9 @@ pub struct MetaPrefs {
     pub daily_ai_calls: u32,
     /// Set a series' reading direction from its country of origin.
     pub auto_direction: bool,
+    /// Where the reader pointed us to the CLI by hand; empty = look for it.
+    pub claude_path: String,
+    pub codex_path: String,
 }
 
 impl Default for MetaPrefs {
@@ -299,11 +302,32 @@ impl Default for MetaPrefs {
             codex_model: CliKind::Codex.default_model().to_string(),
             daily_ai_calls: 10,
             auto_direction: true,
+            claude_path: String::new(),
+            codex_path: String::new(),
         }
     }
 }
 
 impl MetaPrefs {
+    /// Paths chosen by hand, for [`ai::detect`].
+    pub fn cli_paths(&self) -> Vec<(CliKind, std::path::PathBuf)> {
+        [
+            (CliKind::Claude, &self.claude_path),
+            (CliKind::Codex, &self.codex_path),
+        ]
+        .into_iter()
+        .filter(|(_, p)| !p.trim().is_empty())
+        .map(|(k, p)| (k, std::path::PathBuf::from(p.trim())))
+        .collect()
+    }
+
+    pub fn path_mut(&mut self, cli: CliKind) -> &mut String {
+        match cli {
+            CliKind::Claude => &mut self.claude_path,
+            CliKind::Codex => &mut self.codex_path,
+        }
+    }
+
     pub fn model(&self, cli: CliKind) -> &str {
         let m = match cli {
             CliKind::Claude => &self.claude_model,
@@ -352,6 +376,9 @@ pub struct MetaStore {
     /// The CLI whose connection test is running.
     #[serde(skip)]
     pub checking: Option<CliKind>,
+    /// When the running connection test started (for the seconds counter).
+    #[serde(skip)]
+    pub checking_since: Option<std::time::Instant>,
     /// The series whose synopsis is being fetched, and being translated.
     #[serde(skip)]
     pub describing: Option<String>,

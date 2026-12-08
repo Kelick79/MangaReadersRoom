@@ -47,8 +47,9 @@ impl App {
     pub(super) fn meta_start(&mut self, ctx: &egui::Context) {
         let (tx, rx) = channel();
         let ctx = ctx.clone();
+        let paths = self.store.meta_prefs.cli_paths();
         std::thread::spawn(move || {
-            let _ = tx.send(ai::detect());
+            let _ = tx.send(ai::detect(&paths));
             ctx.request_repaint();
         });
         self.meta.detect_rx = Some(rx);
@@ -83,6 +84,7 @@ impl App {
         {
             let (kind, r) = r;
             self.store.meta.checking = None;
+            self.store.meta.checking_since = None;
             let note = match r {
                 Ok(d) => (
                     true,
@@ -575,14 +577,16 @@ impl App {
                 }
                 let kind = *kind;
                 self.store.meta.checking = Some(kind);
+                self.store.meta.checking_since = Some(std::time::Instant::now());
                 self.store.meta.cli_checks.remove(&kind);
+                let paths = self.store.meta_prefs.cli_paths();
                 let model = self.store.meta_prefs.model(kind).to_string();
                 let (tx, rx) = channel();
                 let (dtx, drx) = channel();
                 let ctx = ctx.clone();
                 std::thread::spawn(move || {
                     // look again first, so a CLI installed a minute ago is found
-                    let found = ai::detect();
+                    let found = ai::detect(&paths);
                     let _ = dtx.send(found.clone());
                     let r = match found.iter().find(|c| c.kind == kind) {
                         None => Err(t("meta.diag.missing").to_string()),

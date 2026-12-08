@@ -9,7 +9,7 @@ release adds or changes something a reader would notice.
 - **Publisher / author:** Kelick - Directed by Human
 - **Website:** https://kelick79.github.io/MangaReadersRoom/ (the feature tour, `docs/index.html`, served by GitHub Pages from `main` → `/docs`)
 - **Category (Store):** Books & reference
-- **Last updated for:** v0.4.4
+- **Last updated for:** v0.4.5
 
 ## Tagline (max 80 characters)
 

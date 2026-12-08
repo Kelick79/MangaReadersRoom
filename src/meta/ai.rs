@@ -55,11 +55,17 @@ pub fn open_link(url: &str) {
     }
 }
 
-/// Look for the CLIs on PATH (and where their installers usually put them).
-pub fn detect() -> Vec<Cli> {
+/// Look for the CLIs on PATH (and where their installers usually put them). A path the
+/// reader chose in Settings wins over the search.
+pub fn detect(custom: &[(CliKind, PathBuf)]) -> Vec<Cli> {
     let mut out = Vec::new();
     for kind in [CliKind::Claude, CliKind::Codex] {
-        if let Some(path) = find(kind) {
+        let chosen = custom
+            .iter()
+            .find(|(k, p)| *k == kind && !p.as_os_str().is_empty())
+            .map(|(_, p)| p.clone())
+            .filter(|p| present(p));
+        if let Some(path) = chosen.or_else(|| find(kind)) {
             let version = version_of(&path);
             out.push(Cli {
                 kind,
@@ -69,6 +75,13 @@ pub fn detect() -> Vec<Cli> {
         }
     }
     out
+}
+
+/// A file that is there. Windows "app execution aliases" (what a Microsoft Store app puts
+/// in `WindowsApps`) are reparse points that `Path::is_file` cannot follow, so only the
+/// link itself is checked.
+fn present(p: &Path) -> bool {
+    p.is_file() || std::fs::symlink_metadata(p).is_ok_and(|m| !m.is_dir())
 }
 
 /// `<cli> --version`, first non-empty line, or None after a few seconds.
@@ -96,8 +109,7 @@ fn version_of(path: &Path) -> Option<String> {
         match child.try_wait() {
             Ok(Some(_)) => break,
             Ok(None) if started.elapsed() > Duration::from_secs(8) => {
-                let _ = child.kill();
-                let _ = child.wait();
+                kill_tree(&mut child);
                 return None;
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(100)),
@@ -119,34 +131,151 @@ fn find(kind: CliKind) -> Option<PathBuf> {
     } else {
         &[""]
     };
-    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
-        .map(|p| std::env::split_paths(&p).collect())
-        .unwrap_or_default();
-    if let Some(home) = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }) {
-        let home = PathBuf::from(home);
-        dirs.push(home.join(".local").join("bin"));
-        dirs.push(home.join(".claude").join("local"));
-        if cfg!(windows) {
-            if let Some(appdata) = std::env::var_os("APPDATA") {
-                dirs.push(PathBuf::from(appdata).join("npm"));
-            }
-        } else {
-            dirs.push(home.join(".npm-global").join("bin"));
-        }
-    }
-    for d in dirs {
-        for ext in names {
+    search_dirs().into_iter().find_map(|d| {
+        names.iter().find_map(|ext| {
             let p = if ext.is_empty() {
                 d.join(base)
             } else {
                 d.join(format!("{base}.{ext}"))
             };
-            if p.is_file() {
-                return Some(p);
+            present(&p).then_some(p)
+        })
+    })
+}
+
+/// PATH as this app got it, then PATH as the registry has it now (a CLI installed after
+/// Windows started this app's parent is only there), then the usual install folders of
+/// Codex's installer, npm, Volta, pnpm, Bun, Scoop, WinGet, nvm and the Microsoft Store.
+fn search_dirs() -> Vec<PathBuf> {
+    let env = |k: &str| std::env::var_os(k).map(PathBuf::from);
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).collect())
+        .unwrap_or_default();
+    #[cfg(windows)]
+    dirs.extend(registry_path());
+    let home = env(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
+    if let Some(home) = &home {
+        dirs.push(home.join(".local").join("bin"));
+        dirs.push(home.join(".claude").join("local"));
+        dirs.push(home.join(".bun").join("bin"));
+        dirs.push(home.join(".volta").join("bin"));
+        if cfg!(windows) {
+            dirs.push(home.join("scoop").join("shims"));
+        } else {
+            dirs.push(home.join(".npm-global").join("bin"));
+            dirs.push(PathBuf::from("/usr/local/bin"));
+            dirs.push(PathBuf::from("/opt/homebrew/bin"));
+        }
+    }
+    if cfg!(windows) {
+        if let Some(a) = env("APPDATA") {
+            dirs.push(a.join("npm"));
+        }
+        if let Some(l) = env("LOCALAPPDATA") {
+            dirs.push(l.join("Volta").join("bin"));
+            dirs.push(l.join("pnpm"));
+            dirs.push(l.join("Microsoft").join("WinGet").join("Links"));
+            dirs.push(l.join("Microsoft").join("WindowsApps"));
+            // Codex's own Windows installer (install.ps1)
+            dirs.push(l.join("Programs").join("OpenAI").join("Codex").join("bin"));
+        }
+        if let Some(d) = env("CODEX_INSTALL_DIR") {
+            dirs.push(d);
+        }
+        for k in ["NVM_SYMLINK", "VOLTA_HOME", "PNPM_HOME"] {
+            if let Some(d) = env(k) {
+                dirs.push(d.clone());
+                dirs.push(d.join("bin"));
+            }
+        }
+        if let Some(pf) = env("ProgramFiles") {
+            dirs.push(pf.join("nodejs"));
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    dirs.retain(|d| !d.as_os_str().is_empty() && seen.insert(d.clone()));
+    dirs
+}
+
+/// The user and system PATH from the registry, with `%VARS%` filled in.
+#[cfg(windows)]
+fn registry_path() -> Vec<PathBuf> {
+    use std::os::windows::process::CommandExt;
+    let keys = [
+        r"HKCU\Environment",
+        r"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment",
+    ];
+    let mut out = Vec::new();
+    for key in keys {
+        let Ok(o) = Command::new("reg")
+            .args(["query", key, "/v", "Path"])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(0x0800_0000)
+            .output()
+        else {
+            continue;
+        };
+        let text = String::from_utf8_lossy(&o.stdout);
+        for line in text.lines() {
+            let Some(at) = line.find("REG_") else { continue };
+            let rest = &line[at..];
+            let Some(sp) = rest.find(char::is_whitespace) else {
+                continue;
+            };
+            out.extend(rest[sp..].trim().split(';').map(expand_vars).map(PathBuf::from));
+        }
+    }
+    out
+}
+
+/// `%NAME%` replaced by the environment variable, left as it is when unknown.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn expand_vars(s: &str) -> String {
+    let mut out = String::new();
+    let mut rest = s.trim();
+    while let Some(a) = rest.find('%') {
+        out.push_str(&rest[..a]);
+        let after = &rest[a + 1..];
+        match after.find('%') {
+            Some(b) => {
+                let name = &after[..b];
+                match std::env::var(name) {
+                    Ok(v) if !name.is_empty() => out.push_str(&v),
+                    _ => {
+                        out.push('%');
+                        out.push_str(name);
+                        out.push('%');
+                    }
+                }
+                rest = &after[b + 1..];
+            }
+            None => {
+                out.push_str(&rest[a..]);
+                rest = "";
             }
         }
     }
-    None
+    out.push_str(rest);
+    out
+}
+
+/// Stop a CLI and whatever it started: an npm `.cmd` shim runs node as a child, which
+/// a plain kill would leave running.
+fn kill_tree(child: &mut std::process::Child) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = Command::new("taskkill")
+            .args(["/T", "/F", "/PID", &child.id().to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(0x0800_0000)
+            .status();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 /// The CLI to use: the reader's choice if installed, else Claude, else Codex.
@@ -302,7 +431,18 @@ pub fn parse_answers(text: &str, asks: &[Ask]) -> Option<Vec<Answer>> {
     Some(out)
 }
 
-fn command(cli: &Cli, model: &str) -> Command {
+/// What the model is told instead of the CLI's long built-in coding prompt.
+const SYSTEM: &str = "You answer short data questions for a book-library app. \
+Reply with exactly what the request asks for and nothing else.";
+
+/// CLIs that rejected the start-up-trimming flags (too old): asked the plain way.
+static PLAIN: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// `lean` adds the flags that skip what a one-question call does not need: the reader's
+/// own settings, hooks and plugins, project instruction files, the coding system prompt
+/// and tools (Claude); config, rules, saved sessions and long reasoning (Codex). The
+/// sign-in is still the reader's own.
+fn command(cli: &Cli, model: &str, lean: bool) -> Command {
     let mut c = Command::new(&cli.path);
     match cli.kind {
         CliKind::Claude => {
@@ -319,19 +459,31 @@ fn command(cli: &Cli, model: &str) -> Command {
                 "--max-turns",
                 "1",
             ]);
+            if lean {
+                // run in an empty folder, so "project,local" loads nothing either
+                c.args([
+                    "--setting-sources",
+                    "project,local",
+                    "--tools",
+                    "",
+                    "--disable-slash-commands",
+                    "--system-prompt",
+                    SYSTEM,
+                ]);
+            }
         }
         CliKind::Codex => {
-            c.args([
-                "exec",
-                "-m",
-                model,
-                "--sandbox",
-                "read-only",
-                "--skip-git-repo-check",
-                "--color",
-                "never",
-                "-",
-            ]);
+            c.args(["exec", "-m", model, "--sandbox", "read-only"]);
+            if lean {
+                c.args([
+                    "--ephemeral",
+                    "--ignore-user-config",
+                    "--ignore-rules",
+                    "-c",
+                    "model_reasoning_effort=\"low\"",
+                ]);
+            }
+            c.args(["--skip-git-repo-check", "--color", "never", "-"]);
         }
     }
     #[cfg(windows)]
@@ -343,10 +495,43 @@ fn command(cli: &Cli, model: &str) -> Command {
     c
 }
 
-/// Run the CLI with `input` on stdin; returns its stdout. Gives up after the timeout.
+/// An error that means "this CLI does not know one of the flags".
+fn unknown_flag(e: &AiError) -> bool {
+    let AiError::Failed(m) = e else { return false };
+    let m = m.to_ascii_lowercase();
+    ["unknown option", "unexpected argument", "unrecognized", "unknown argument"]
+        .iter()
+        .any(|w| m.contains(w))
+}
+
+/// Run the CLI, trimmed first; a CLI too old for those flags is asked the plain way
+/// (and remembered).
 fn run(cli: &Cli, model: &str, input: &str, timeout: Duration) -> Result<String, AiError> {
+    let plain = PLAIN.lock().is_ok_and(|p| p.contains(&cli.path));
+    if plain {
+        return run_once(cli, model, false, input, timeout);
+    }
+    match run_once(cli, model, true, input, timeout) {
+        Err(e) if unknown_flag(&e) => {
+            if let Ok(mut p) = PLAIN.lock() {
+                p.push(cli.path.clone());
+            }
+            run_once(cli, model, false, input, timeout)
+        }
+        r => r,
+    }
+}
+
+/// Run the CLI with `input` on stdin; returns its stdout. Gives up after the timeout.
+fn run_once(
+    cli: &Cli,
+    model: &str,
+    lean: bool,
+    input: &str,
+    timeout: Duration,
+) -> Result<String, AiError> {
     let dir = scratch_dir();
-    let mut child = command(cli, model)
+    let mut child = command(cli, model, lean)
         .current_dir(&dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -380,8 +565,7 @@ fn run(cli: &Cli, model: &str, input: &str, timeout: Duration) -> Result<String,
         match child.try_wait() {
             Ok(Some(st)) => break st,
             Ok(None) if started.elapsed() > timeout => {
-                let _ = child.kill();
-                let _ = child.wait();
+                kill_tree(&mut child);
                 return Err(AiError::Timeout);
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(200)),
@@ -494,6 +678,53 @@ fn _assert_path(_: &Path) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A CLI too old for the trimming flags is asked again the plain way.
+    #[cfg(unix)]
+    #[test]
+    fn old_cli_falls_back_to_plain_flags() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join("mrr-fallback-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let fake = dir.join("claude");
+        std::fs::write(
+            &fake,
+            "#!/bin/sh\ncat >/dev/null\nfor a in \"$@\"; do [ \"$a\" = --setting-sources ] && \
+             { echo 'error: unknown option --setting-sources' >&2; exit 1; }; done\n\
+             echo '{\"result\":\"[{\\\"i\\\":0,\\\"pick\\\":0,\\\"query\\\":null}]\"}'\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let cli = Cli {
+            kind: CliKind::Claude,
+            path: fake.clone(),
+            version: None,
+        };
+        assert!(check(&cli, "haiku").is_ok());
+        assert!(PLAIN.lock().unwrap().contains(&fake));
+    }
+
+    #[test]
+    fn path_variables_are_filled_in() {
+        // SAFETY: tests in this module do not read MRR_TEST_DIR concurrently.
+        unsafe { std::env::set_var("MRR_TEST_DIR", "C:\\Users\\k") };
+        assert_eq!(expand_vars("%MRR_TEST_DIR%\\npm"), "C:\\Users\\k\\npm");
+        assert_eq!(expand_vars("%NO_SUCH_VAR_X%\\a"), "%NO_SUCH_VAR_X%\\a");
+        assert_eq!(expand_vars("100%"), "100%");
+    }
+
+    #[test]
+    fn a_chosen_path_wins_and_a_missing_one_is_ignored() {
+        let dir = std::env::temp_dir().join("mrr-detect-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let fake = dir.join("my-codex");
+        std::fs::write(&fake, "").unwrap();
+        let found = detect(&[(CliKind::Codex, fake.clone())]);
+        assert!(found.iter().any(|c| c.kind == CliKind::Codex && c.path == fake));
+        let gone = dir.join("nope");
+        let found = detect(&[(CliKind::Codex, gone.clone())]);
+        assert!(!found.iter().any(|c| c.path == gone));
+    }
 
     fn ask(n: usize) -> Ask {
         Ask {

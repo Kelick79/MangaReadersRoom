@@ -11,6 +11,30 @@ version adds features and a patch version polishes them.
 
 Planned next: automatic two-page pairing suggestions, reading history.
 
+## [0.4.5] - 2026-12-08
+
+AI tools found, and quicker.
+
+### Fixed
+- **Codex CLI installed with its official Windows installer is found.** The
+  app now also looks in `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin`, reads
+  the current user and system PATH from Windows (so a tool installed while
+  the app was open shows up after **Check again**), and finds Microsoft Store
+  command aliases, Volta, pnpm, Bun, Scoop, WinGet and nvm installs.
+- **AI calls are much quicker.** Claude Code is asked without loading your
+  own settings, hooks, plugins, project files or its long coding prompt, and
+  Codex without its config, rules, saved sessions or long reasoning. Your
+  sign-in is still your own. Older CLIs that do not know these options are
+  asked the old way automatically.
+- A stopped or timed-out AI call also stops what the CLI started.
+
+### Added
+- **Choose file…** on each AI tool card: point to the program file yourself
+  when it is installed somewhere unusual; **Automatic** goes back to looking
+  for it.
+- The connection test counts the seconds while it waits (it gives up after
+  60 s).
+
 ## [0.4.4] - 2026-12-08
 
 Free software now.
