@@ -13,7 +13,7 @@ use manga_readers_room::i18n::{t, tf};
 use manga_readers_room::library::Kind;
 use manga_readers_room::meta::ai::{self, Cli};
 use manga_readers_room::meta::worker::{AiConf, Cmd, Event, Job, Worker};
-use manga_readers_room::meta::{SeriesMeta, State, Via};
+use manga_readers_room::meta::{CliKind, SeriesMeta, State, Via};
 
 use super::{App, View};
 use crate::library_view::MetaAct;
@@ -33,7 +33,10 @@ pub struct MetaRun {
     dirty_since: Option<Instant>,
     clis: Vec<Cli>,
     detect_rx: Option<Receiver<Vec<Cli>>>,
-    check_rx: Option<Receiver<Result<Duration, String>>>,
+    check_rx: Option<Receiver<(CliKind, Result<Duration, String>)>>,
+    #[allow(clippy::type_complexity)]
+    desc_rx: Option<Receiver<(String, Result<Option<(String, &'static str)>, ()>)>>,
+    tr_rx: Option<Receiver<(String, String, Result<String, String>)>>,
     sent_ai: Option<(Option<Cli>, String, u32)>,
     /// The user pressed "check again": say what was found.
     redetect: bool,
@@ -57,6 +60,10 @@ impl App {
             && let Ok(found) = rx.try_recv()
         {
             self.store.meta.clis = found.iter().map(|c| c.kind).collect();
+            self.store.meta.cli_found = found
+                .iter()
+                .map(|c| (c.kind, c.path.display().to_string(), c.version.clone()))
+                .collect();
             self.meta.clis = found;
             self.meta.detect_rx = None;
             self.store.meta.detecting = false;
@@ -74,15 +81,51 @@ impl App {
         if let Some(rx) = &self.meta.check_rx
             && let Ok(r) = rx.try_recv()
         {
-            self.store.meta.checking = false;
-            self.store.meta.ai_note = Some(match r {
+            let (kind, r) = r;
+            self.store.meta.checking = None;
+            let note = match r {
                 Ok(d) => (
                     true,
                     tf("meta.ai_ok", &[&format!("{:.1}", d.as_secs_f32())]),
                 ),
-                Err(e) => (false, tf("meta.ai_check_failed", &[&e])),
-            });
+                Err(e) => (false, e),
+            };
+            self.store.meta.cli_checks.insert(kind, note.clone());
+            self.store.meta.ai_note = Some(note);
             self.meta.check_rx = None;
+        }
+        if let Some(rx) = &self.meta.desc_rx
+            && let Ok((group, r)) = rx.try_recv()
+        {
+            self.meta.desc_rx = None;
+            self.store.meta.describing = None;
+            // offline: leave it to ask again next time the window opens
+            if let Ok(found) = r
+                && let Some(m) = self.store.meta.series.get_mut(&group)
+            {
+                m.desc_checked = true;
+                if let Some((d, src)) = found {
+                    m.description = Some(d);
+                    m.description_source = Some(src.to_string());
+                }
+                self.meta.dirty_since.get_or_insert_with(Instant::now);
+            }
+        }
+        if let Some(rx) = &self.meta.tr_rx
+            && let Ok((group, lang, r)) = rx.try_recv()
+        {
+            self.meta.tr_rx = None;
+            self.store.meta.translating = None;
+            match r {
+                Ok(text) => {
+                    if let Some(m) = self.store.meta.series.get_mut(&group) {
+                        m.translation = Some((lang, text));
+                    }
+                    self.store.meta.translate_note = None;
+                    self.meta.dirty_since.get_or_insert_with(Instant::now);
+                }
+                Err(e) => self.store.meta.translate_note = Some((group, e)),
+            }
         }
         self.meta_pump();
         if !self.store.meta_prefs.online {
@@ -132,7 +175,21 @@ impl App {
     fn meta_sync_ai(&mut self) {
         let p = &self.store.meta_prefs;
         let cli = if p.ai {
-            ai::pick(&self.meta.clis, p.cli)
+            // "Automatic": skip a CLI whose last test failed when the other one is there
+            let checks = &self.store.meta.cli_checks;
+            let usable: Vec<Cli> = self
+                .meta
+                .clis
+                .iter()
+                .filter(|c| checks.get(&c.kind).is_none_or(|(ok, _)| *ok))
+                .cloned()
+                .collect();
+            let pool = if p.cli.is_none() && !usable.is_empty() {
+                &usable
+            } else {
+                &self.meta.clis
+            };
+            ai::pick(pool, p.cli)
         } else {
             None
         };
@@ -407,6 +464,67 @@ impl App {
                 self.settings.tab = crate::settings_view::Tab::BookInfo;
                 self.settings.highlight_ai = Some(Instant::now());
             }
+            MetaAct::Describe(group) => {
+                if self.meta.desc_rx.is_some() || !self.store.meta_prefs.online {
+                    return;
+                }
+                let Some(m) = self.store.meta.series.get(&group) else {
+                    return;
+                };
+                let (al, mu) = (m.anilist, m.mangaupdates);
+                if al.is_none() && mu.is_none() {
+                    if let Some(m) = self.store.meta.series.get_mut(&group) {
+                        m.desc_checked = true;
+                    }
+                    return;
+                }
+                self.store.meta.describing = Some(group.clone());
+                let (tx, rx) = channel();
+                let ctx = ctx.clone();
+                std::thread::spawn(move || {
+                    let r = manga_readers_room::meta::sources::describe(al, mu).map_err(|_| ());
+                    let _ = tx.send((group, r));
+                    ctx.request_repaint();
+                });
+                self.meta.desc_rx = Some(rx);
+            }
+            MetaAct::Translate(group) => {
+                if self.meta.tr_rx.is_some() {
+                    return;
+                }
+                let Some(text) = self
+                    .store
+                    .meta
+                    .series
+                    .get(&group)
+                    .and_then(|m| m.description.clone())
+                else {
+                    return;
+                };
+                let Some((Some(cli), model, left)) = self.meta.sent_ai.clone() else {
+                    self.store.meta.translate_note = Some((group, t("meta.translate_off").to_string()));
+                    return;
+                };
+                if left == 0 {
+                    self.store.meta.translate_note =
+                        Some((group, t("meta.translate_cap").to_string()));
+                    return;
+                }
+                self.store.meta.translating = Some(group.clone());
+                self.store.meta.translate_note = None;
+                self.store.meta.note_ai_call();
+                self.meta.sent_ai = None; // the daily count changed: tell the worker again
+                let lang = manga_readers_room::i18n::current().code.to_string();
+                let (tx, rx) = channel();
+                let ctx = ctx.clone();
+                std::thread::spawn(move || {
+                    let r = ai::translate(&cli, &model, &text, ai::language_name(&lang))
+                        .map_err(|e| format!("{} ({e})", t(e.hint_key())));
+                    let _ = tx.send((group, lang, r));
+                    ctx.request_repaint();
+                });
+                self.meta.tr_rx = Some(rx);
+            }
         }
     }
 
@@ -451,23 +569,28 @@ impl App {
                     self.meta_start(ctx);
                 }
             }
-            R::MetaCheckAi => {
-                self.store.meta.checking = true;
-                let want = self.store.meta_prefs.cli;
-                let prefs = self.store.meta_prefs.clone();
+            R::MetaCheckCli(kind) => {
+                if self.store.meta.checking.is_some() {
+                    return;
+                }
+                let kind = *kind;
+                self.store.meta.checking = Some(kind);
+                self.store.meta.cli_checks.remove(&kind);
+                let model = self.store.meta_prefs.model(kind).to_string();
                 let (tx, rx) = channel();
                 let (dtx, drx) = channel();
                 let ctx = ctx.clone();
                 std::thread::spawn(move || {
+                    // look again first, so a CLI installed a minute ago is found
                     let found = ai::detect();
                     let _ = dtx.send(found.clone());
-                    let r = match ai::pick(&found, want) {
-                        None => Err(t("meta.ai_missing").to_string()),
-                        Some(cli) => {
-                            ai::check(&cli, prefs.model(cli.kind)).map_err(|e| e.to_string())
-                        }
+                    let r = match found.iter().find(|c| c.kind == kind) {
+                        None => Err(t("meta.diag.missing").to_string()),
+                        Some(cli) => ai::check(cli, &model).map_err(|e| {
+                            format!("{} ({e})", t(e.hint_key()))
+                        }),
                     };
-                    let _ = tx.send(r);
+                    let _ = tx.send((kind, r));
                     ctx.request_repaint();
                 });
                 self.meta.check_rx = Some(rx);

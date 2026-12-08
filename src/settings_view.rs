@@ -56,8 +56,9 @@ pub enum Request {
     MetaFindNow,
     /// Forget every lookup (the reader's own edits stay).
     MetaClearAll,
-    /// Look for the AI CLIs again and run a tiny test call.
-    MetaCheckAi,
+    /// Test one AI CLI: found, signed in, answers.
+    MetaCheckCli(manga_readers_room::meta::CliKind),
+    /// Look for the AI CLIs again.
     MetaRedetect,
     /// The online/AI switches or the CLI changed.
     MetaPrefsChanged,
@@ -687,39 +688,44 @@ fn info_tab(ui: &mut egui::Ui, st: &mut SettingsUi, store: &mut Store, out: &mut
         );
     }
     if found.is_empty() {
-        install_help(ui, store, out, p.dim);
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(t("set.info.install_intro"))
+                    .size(12.0)
+                    .color(p.dim),
+            )
+            .wrap(),
+        );
     }
-    if found.len() > 1 || store.meta_prefs.cli.is_some() {
-        ui_kit::row(ui, t("set.info.cli"), None, |ui| {
-            let mut c = store.meta_prefs.cli;
-            egui::ComboBox::from_id_salt("meta-cli")
-                .selected_text(c.map(|k| k.name()).unwrap_or(t("set.info.cli_auto")))
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut c, None, t("set.info.cli_auto"));
-                    for k in [CliKind::Claude, CliKind::Codex] {
-                        ui.selectable_value(&mut c, Some(k), k.name());
-                    }
-                });
-            store.meta_prefs.cli = c;
+    ui_kit::row(ui, t("set.info.cli"), Some(t("set.info.cli_desc")), |ui| {
+        let mut c = store.meta_prefs.cli;
+        egui::ComboBox::from_id_salt("meta-cli")
+            .selected_text(c.map(|k| k.name()).unwrap_or(t("set.info.cli_auto")))
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut c, None, t("set.info.cli_auto"));
+                for k in [CliKind::Claude, CliKind::Codex] {
+                    ui.selectable_value(&mut c, Some(k), k.name());
+                }
+            });
+        store.meta_prefs.cli = c;
+    });
+    for kind in [CliKind::Claude, CliKind::Codex] {
+        cli_card(ui, store, out, kind, &p);
+    }
+    ui.horizontal(|ui| {
+        ui.add_enabled_ui(!store.meta.detecting, |ui| {
+            if ui
+                .button(t("set.info.redetect"))
+                .on_hover_text(t("set.info.redetect_tip"))
+                .clicked()
+            {
+                out.requests.push(Request::MetaRedetect);
+            }
         });
-    }
-    let active = store
-        .meta_prefs
-        .cli
-        .or_else(|| found.first().copied())
-        .unwrap_or(CliKind::Claude);
-    ui_kit::row(
-        ui,
-        &tf("set.info.model", &[active.name()]),
-        Some(&tf("set.info.model_desc", &[active.default_model()])),
-        |ui| {
-            let m = match active {
-                CliKind::Claude => &mut store.meta_prefs.claude_model,
-                CliKind::Codex => &mut store.meta_prefs.codex_model,
-            };
-            ui.add(egui::TextEdit::singleline(m).desired_width(150.0));
-        },
-    );
+        if store.meta.detecting {
+            ui.spinner();
+        }
+    });
     ui_kit::row(
         ui,
         t("set.info.daily"),
@@ -736,28 +742,14 @@ fn info_tab(ui: &mut egui::Ui, st: &mut SettingsUi, store: &mut Store, out: &mut
             );
         },
     );
-    ui.horizontal(|ui| {
-        ui.add_enabled_ui(!store.meta.checking, |ui| {
-            if ui.button(t("set.info.check")).clicked() {
-                out.requests.push(Request::MetaCheckAi);
-            }
-        });
-        if store.meta.checking {
-            ui.spinner();
-        } else if let Some((ok, msg)) = &store.meta.ai_note {
-            ui.add(
-                egui::Label::new(egui::RichText::new(msg).size(12.0).color(if *ok {
-                    p.dim
-                } else {
-                    p.accent
-                }))
-                .wrap(),
-            );
-        }
-    });
     ui.add_space(4.0);
     ui.label(
         egui::RichText::new(t("set.info.privacy"))
+            .size(12.0)
+            .color(p.dim),
+    );
+    ui.label(
+        egui::RichText::new(t("set.info.privacy_tr"))
             .size(12.0)
             .color(p.dim),
     );
@@ -817,45 +809,102 @@ fn info_tab(ui: &mut egui::Ui, st: &mut SettingsUi, store: &mut Store, out: &mut
     }
 }
 
-/// No CLI on this PC: say what the AI option needs and where to get it.
-fn install_help(ui: &mut egui::Ui, store: &Store, out: &mut Outcome, dim: egui::Color32) {
-    ui.add(
-        egui::Label::new(
-            egui::RichText::new(t("set.info.install_intro"))
-                .size(12.0)
-                .color(dim),
-        )
-        .wrap(),
-    );
-    ui.horizontal_wrapped(|ui| {
-        if ui
-            .link(t("set.info.install_claude"))
-            .on_hover_text(manga_readers_room::meta::ai::CLAUDE_INSTALL)
-            .clicked()
-        {
-            manga_readers_room::meta::ai::open_link(
-                &manga_readers_room::meta::ai::claude_install_url(),
-            );
-        }
-        ui.add_space(4.0);
-        ui.label(egui::RichText::new("·").color(dim));
-        ui.add_space(4.0);
-        if ui
-            .link(t("set.info.install_codex"))
-            .on_hover_text(manga_readers_room::meta::ai::CODEX_INSTALL)
-            .clicked()
-        {
-            manga_readers_room::meta::ai::open_link(manga_readers_room::meta::ai::CODEX_INSTALL);
-        }
-        ui.add_space(8.0);
-        ui.add_enabled_ui(!store.meta.detecting, |ui| {
-            if ui.button(t("set.info.redetect")).clicked() {
-                out.requests.push(Request::MetaRedetect);
+/// One AI CLI: installed or not (with version), its model, and a connection test;
+/// or, when missing, a link to its official install page.
+fn cli_card(
+    ui: &mut egui::Ui,
+    store: &mut Store,
+    out: &mut Outcome,
+    kind: manga_readers_room::meta::CliKind,
+    p: &crate::library_view::Look,
+) {
+    use manga_readers_room::meta::{CliKind, ai};
+    let seen = store
+        .meta
+        .cli_found
+        .iter()
+        .find(|(k, _, _)| *k == kind)
+        .cloned();
+    let title = match kind {
+        CliKind::Claude => "Claude Code",
+        CliKind::Codex => "Codex CLI",
+    };
+    ui.add_space(6.0);
+    egui::Frame::new()
+        .stroke(egui::Stroke::new(1.0, p.dim.gamma_multiply(0.35)))
+        .corner_radius(8)
+        .inner_margin(egui::Margin::symmetric(10, 8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(title).strong());
+                ui.add_space(8.0);
+                match &seen {
+                    Some((_, path, version)) => {
+                        let v = version.clone().unwrap_or_default();
+                        ui.label(
+                            egui::RichText::new(tf("set.info.cli_installed", &[&v]))
+                                .size(12.0)
+                                .color(p.dim),
+                        )
+                        .on_hover_text(path);
+                    }
+                    None => {
+                        ui.label(
+                            egui::RichText::new(t("set.info.cli_missing"))
+                                .size(12.0)
+                                .color(p.accent),
+                        );
+                    }
+                }
+            });
+            if seen.is_some() {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(tf("set.info.model", &[kind.name()]))
+                            .size(12.0)
+                            .color(p.dim),
+                    );
+                    let m = match kind {
+                        CliKind::Claude => &mut store.meta_prefs.claude_model,
+                        CliKind::Codex => &mut store.meta_prefs.codex_model,
+                    };
+                    ui.add_space(6.0);
+                    ui.add(
+                        egui::TextEdit::singleline(m)
+                            .desired_width(120.0)
+                            .hint_text(kind.default_model()),
+                    )
+                    .on_hover_text(tf("set.info.model_desc", &[kind.default_model()]));
+                    ui.add_space(8.0);
+                    let busy = store.meta.checking.is_some();
+                    ui.add_enabled_ui(!busy, |ui| {
+                        if ui.button(t("set.info.check")).clicked() {
+                            out.requests.push(Request::MetaCheckCli(kind));
+                        }
+                    });
+                    if store.meta.checking == Some(kind) {
+                        ui.spinner();
+                    }
+                });
+                if let Some((ok, msg)) = store.meta.cli_checks.get(&kind) {
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(format!("{} {msg}", if *ok { "✓" } else { "✕" }))
+                                .size(12.0)
+                                .color(if *ok { p.dim } else { p.accent }),
+                        )
+                        .wrap(),
+                    );
+                }
+            } else {
+                let (label, url) = match kind {
+                    CliKind::Claude => (t("set.info.install_claude"), ai::claude_install_url()),
+                    CliKind::Codex => (t("set.info.install_codex"), ai::CODEX_INSTALL.to_string()),
+                };
+                if ui.link(label).on_hover_text(&url).clicked() {
+                    ai::open_link(&url);
+                }
             }
         });
-        if store.meta.detecting {
-            ui.spinner();
-        }
-    });
-    ui.add_space(4.0);
 }

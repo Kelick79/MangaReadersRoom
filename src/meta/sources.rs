@@ -121,7 +121,7 @@ fn call(
 
 const ANILIST_QUERY: &str = "query($q:String){Page(perPage:8){media(search:$q,type:MANGA){\
 id title{romaji english native} synonyms format status countryOfOrigin startDate{year} \
-genres tags{name rank isMediaSpoiler isGeneralSpoiler} averageScore siteUrl \
+genres tags{name rank isMediaSpoiler isGeneralSpoiler} averageScore siteUrl description(asHtml:false) \
 staff(perPage:4,sort:RELEVANCE){edges{role node{name{full}}}}}}}";
 
 pub fn anilist_search(q: &str) -> Result<Vec<Candidate>, NetError> {
@@ -237,10 +237,94 @@ pub fn parse_anilist(v: &Value) -> Vec<Candidate> {
                     .and_then(Value::as_u64)
                     .map(|x| x.min(100) as u8),
                 publishers: Vec::new(),
+                description: m.get("description").and_then(Value::as_str).and_then(clean_description),
                 detailed: true,
             })
         })
         .collect()
+}
+
+/// A synopsis as plain text: line breaks kept, HTML tags and entities gone,
+/// at most about 1,500 characters. None when nothing is left.
+pub fn clean_description(raw: &str) -> Option<String> {
+    // AniList writes "<br>" followed by a real line break: count that once
+    let mut text = raw.replace("\r\n", "\n");
+    for br in ["<br>", "<br/>", "<br />"] {
+        text = text.replace(&format!("{br}\n"), "\n").replace(br, "\n");
+    }
+    // drop any other tag
+    let mut out = String::with_capacity(text.len());
+    let mut in_tag = false;
+    for ch in text.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' if in_tag => in_tag = false,
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    text = unescape(&out).replace("&nbsp;", " ");
+    let mut lines: Vec<&str> = Vec::new();
+    for l in text.lines().map(str::trim) {
+        if l.is_empty() && lines.last().is_none_or(|p: &&str| p.is_empty()) {
+            continue;
+        }
+        lines.push(l);
+    }
+    while lines.last().is_some_and(|l| l.is_empty()) {
+        lines.pop();
+    }
+    let joined = lines.join("\n");
+    if joined.trim().is_empty() {
+        return None;
+    }
+    if joined.chars().count() > 1500 {
+        let cut: String = joined.chars().take(1500).collect();
+        let end = cut.rfind(['.', '!', '?', '\n']).filter(|&i| i > 500).map(|i| i + 1).unwrap_or(cut.len());
+        return Some(format!("{}…", cut[..end].trim_end()));
+    }
+    Some(joined)
+}
+
+/// The synopsis of a series found before synopses were kept: AniList first.
+/// Ok(None) when neither source has one.
+pub fn describe(
+    anilist: Option<u64>,
+    mangaupdates: Option<u64>,
+) -> Result<Option<(String, &'static str)>, NetError> {
+    if let Some(id) = anilist {
+        let body = serde_json::json!({
+            "query": "query($id:Int){Media(id:$id,type:MANGA){description(asHtml:false)}}",
+            "variables": { "id": id }
+        })
+        .to_string();
+        let v = call("anilist", || {
+            agent()
+                .post("https://graphql.anilist.co")
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/json")
+                .send(body.as_str())
+        })?;
+        if let Some(d) = v
+            .pointer("/data/Media/description")
+            .and_then(Value::as_str)
+            .and_then(clean_description)
+        {
+            return Ok(Some((d, "AniList")));
+        }
+    }
+    if let Some(id) = mangaupdates {
+        let mut c = Candidate {
+            source: "mangaupdates".into(),
+            id,
+            ..Default::default()
+        };
+        mangaupdates_detail(&mut c)?;
+        if let Some(d) = c.description {
+            return Ok(Some((d, "MangaUpdates")));
+        }
+    }
+    Ok(None)
 }
 
 // -------------------------------------------------------------------- MangaUpdates
@@ -401,6 +485,9 @@ pub fn merge_mangaupdates_detail(c: &mut Candidate, v: &Value) {
         c.format = k;
     }
     c.year = c.year.or_else(|| mu_year(v.get("year")));
+    if let Some(d) = v.get("description").and_then(Value::as_str).and_then(clean_description) {
+        c.description = Some(d);
+    }
     c.detailed = true;
 }
 
@@ -490,6 +577,20 @@ mod tests {
         assert_eq!(a.authors, vec!["Hajime Isayama".to_string()]);
         assert!(a.tags.iter().all(|(t, _)| t != "Twins")); // spoiler tag left out
         assert_eq!(a.score, Some(84));
+        assert_eq!(
+            a.description.as_deref(),
+            Some("A short test synopsis.\n\nSecond line with \"quotes\" and italics.\n(Source: Test)")
+        );
+        assert_eq!(c[1].description, None);
+    }
+
+    #[test]
+    fn descriptions_are_plain_and_short() {
+        assert_eq!(clean_description("  <br> "), None);
+        let long = "Word. ".repeat(400);
+        let d = clean_description(&long).unwrap();
+        assert!(d.chars().count() <= 1501 && d.ends_with('…'));
+        assert_eq!(clean_description("a &amp; b&nbsp;c").as_deref(), Some("a & b c"));
     }
 
     #[test]

@@ -1,5 +1,5 @@
 {"data":{"Page":{"media":[
-{"id":53390,"title":{"romaji":"Shingeki no Kyojin","english":"Attack on Titan","native":"進撃の巨人"},
+{"id":53390,"description":"A short test synopsis.<br><br>\nSecond line with &quot;quotes&quot; and <i>italics</i>.<br>\n(Source: Test)","title":{"romaji":"Shingeki no Kyojin","english":"Attack on Titan","native":"進撃の巨人"},
  "synonyms":["SnK","진격의 거인"],"format":"MANGA","status":"FINISHED","countryOfOrigin":"JP",
  "startDate":{"year":2009},"genres":["Action","Drama","Fantasy","Mystery"],
  "tags":[{"name":"Military","rank":91,"isMediaSpoiler":false,"isGeneralSpoiler":false},

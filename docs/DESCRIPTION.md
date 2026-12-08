@@ -9,7 +9,7 @@ release adds or changes something a reader would notice.
 - **Publisher / author:** Kelick - Directed by Human
 - **Website:** https://kelick79.github.io/MangaReadersRoom/ (the feature tour, `docs/index.html`, served by GitHub Pages from `main` → `/docs`)
 - **Category (Store):** Books & reference
-- **Last updated for:** v0.4.1
+- **Last updated for:** v0.4.3
 
 ## Tagline (max 80 characters)
 
@@ -65,8 +65,9 @@ Books you move or rename keep their records too, and nothing is forgotten
 unless you say so.
 
 **It knows your books.** Turn on book information and each series gets
-its genres, tags, authors and status from AniList, MangaUpdates and Open
-Library, with no account or key. Filter the shelf by genre or tag. Unsure
+its genres, tags, authors, status and a short synopsis from AniList,
+MangaUpdates and Open Library, with no account or key; your own AI tool can
+translate the synopsis. Filter the shelf by genre or tag. Unsure
 matches wait for you instead of being guessed, and if you have the Claude
 or Codex command-line tool, it can settle them by choosing among real
 results. Only series names leave your PC.

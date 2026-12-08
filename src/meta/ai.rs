@@ -23,6 +23,8 @@ const TIMEOUT: Duration = Duration::from_secs(120);
 pub struct Cli {
     pub kind: CliKind,
     pub path: PathBuf,
+    /// What `--version` printed (first line), when it answered quickly.
+    pub version: Option<String>,
 }
 
 /// Official install pages (checked 2026-12-07).
@@ -58,10 +60,53 @@ pub fn detect() -> Vec<Cli> {
     let mut out = Vec::new();
     for kind in [CliKind::Claude, CliKind::Codex] {
         if let Some(path) = find(kind) {
-            out.push(Cli { kind, path });
+            let version = version_of(&path);
+            out.push(Cli {
+                kind,
+                path,
+                version,
+            });
         }
     }
     out
+}
+
+/// `<cli> --version`, first non-empty line, or None after a few seconds.
+fn version_of(path: &Path) -> Option<String> {
+    let mut c = Command::new(path);
+    c.arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .current_dir(scratch_dir());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x0800_0000);
+    }
+    let mut child = c.spawn().ok()?;
+    let mut so = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut s = String::new();
+        let _ = so.read_to_string(&mut s);
+        s
+    });
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if started.elapsed() > Duration::from_secs(8) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(100)),
+            Err(_) => return None,
+        }
+    }
+    let out = reader.join().ok()?;
+    let line = out.lines().map(str::trim).find(|l| !l.is_empty())?;
+    Some(line.chars().take(48).collect())
 }
 
 fn find(kind: CliKind) -> Option<PathBuf> {
@@ -137,6 +182,35 @@ pub enum AiError {
     Timeout,
     Failed(String),
     BadAnswer,
+}
+
+impl AiError {
+    /// Locale key of a plain-language hint about what to do.
+    pub fn hint_key(&self) -> &'static str {
+        match self {
+            AiError::Start(_) => "meta.diag.start",
+            AiError::Timeout => "meta.diag.timeout",
+            AiError::BadAnswer => "meta.diag.answer",
+            AiError::Failed(m) => {
+                let m = m.to_lowercase();
+                if ["login", "log in", "auth", "api key", "api_key", "unauthorized", "401", "403", "credential", "sign in"]
+                    .iter()
+                    .any(|k| m.contains(k))
+                {
+                    "meta.diag.login"
+                } else if m.contains("model") {
+                    "meta.diag.model"
+                } else if ["rate", "quota", "429", "usage limit", "limit reached"]
+                    .iter()
+                    .any(|k| m.contains(k))
+                {
+                    "meta.diag.limit"
+                } else {
+                    "meta.diag.failed"
+                }
+            }
+        }
+    }
 }
 
 impl std::fmt::Display for AiError {
@@ -352,6 +426,41 @@ fn scratch_dir() -> PathBuf {
     d
 }
 
+/// Translate a synopsis into `language` (an English language name).
+/// Only the synopsis text is sent.
+pub fn translate(cli: &Cli, model: &str, text: &str, language: &str) -> Result<String, AiError> {
+    let input = format!(
+        "Translate this synopsis of a comic or novel into {language}. Write names the way \
+{language} readers usually see them; when unsure, keep them as in the original. Keep the \
+paragraph breaks. Output only the translation, with no notes or quotes.\n\n{text}"
+    );
+    let out = run(cli, model, &input, TIMEOUT)?;
+    let mut t = text_of(cli.kind, &out).trim().to_string();
+    if t.starts_with("```") {
+        t = t.trim_matches('`').trim().to_string();
+    }
+    if t.is_empty() {
+        return Err(AiError::BadAnswer);
+    }
+    Ok(t)
+}
+
+/// English name of a UI language, for the translation prompt.
+pub fn language_name(code: &str) -> &'static str {
+    match code {
+        "ko" => "Korean",
+        "ja" => "Japanese",
+        "zh-Hans" => "Simplified Chinese",
+        "zh-Hant" => "Traditional Chinese",
+        "es" => "Spanish",
+        "pt-BR" => "Brazilian Portuguese",
+        "fr" => "French",
+        "de" => "German",
+        "ru" => "Russian",
+        _ => "English",
+    }
+}
+
 /// Settle up to [`BATCH`] series in one call.
 pub fn settle(cli: &Cli, model: &str, asks: &[Ask]) -> Result<Vec<Answer>, AiError> {
     let out = run(cli, model, &prompt(asks), TIMEOUT)?;
@@ -427,10 +536,22 @@ mod tests {
     }
 
     #[test]
+    fn errors_get_a_plain_hint() {
+        let f = |m: &str| AiError::Failed(m.into()).hint_key();
+        assert_eq!(f("Invalid API key · Please run /login"), "meta.diag.login");
+        assert_eq!(f("model 'gpt-x' not found"), "meta.diag.model");
+        assert_eq!(f("429 Too Many Requests"), "meta.diag.limit");
+        assert_eq!(f("boom"), "meta.diag.failed");
+        assert_eq!(AiError::Timeout.hint_key(), "meta.diag.timeout");
+        assert_eq!(version_of(Path::new("/nonexistent/codex")), None);
+    }
+
+    #[test]
     fn missing_cli_fails_quietly() {
         let cli = Cli {
             kind: CliKind::Claude,
             path: PathBuf::from("/nonexistent/claude"),
+            version: None,
         };
         assert!(matches!(
             settle(&cli, "haiku", &[ask(1)]),

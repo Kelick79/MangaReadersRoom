@@ -11,6 +11,41 @@ version adds features and a patch version polishes them.
 
 Planned next: automatic two-page pairing suggestions, reading history.
 
+## [0.4.3] - 2026-12-08
+
+What the story is about.
+
+### Added
+- **Synopsis in the series info window.** Book information now keeps the
+  short synopsis from AniList (or MangaUpdates when AniList has none), with
+  its source. Series found by an earlier version get theirs the first time
+  their info window is opened.
+- **Translate with your AI.** Synopses are usually in English. When AI
+  assist is on, **✨ Translate** asks your own Claude Code or Codex to put it
+  in the app's language; the translation is kept, and **Show original**
+  switches back. Only the public synopsis is sent, and it counts as one AI
+  call of the daily limit.
+
+## [0.4.2] - 2026-12-08
+
+Claude and Codex, side by side.
+
+### Added
+- **Both AI tools in Settings.** The AI book info tab now shows Claude Code
+  and Codex CLI each on its own: installed or not, with the version it
+  reports, its model, and its own **Test AI connection** button. A tool
+  that is missing gets a link to its official install page, whether the
+  other one is installed or not. **Check again** looks for both after an
+  install.
+- **Plain answers when a test fails.** Instead of a raw error, the test
+  says what to do: sign in to the CLI, clear a model your account cannot
+  use, wait for a usage limit, check the connection, or reinstall. The
+  CLI's own message is shown after it.
+
+### Changed
+- **"Automatic" skips a tool whose test failed** and uses the other one,
+  when both are installed.
+
 ## [0.4.1] - 2026-12-07
 
 Libraries on external drives are safe.
