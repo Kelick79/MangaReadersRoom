@@ -11,6 +11,24 @@ version adds features and a patch version polishes them.
 
 Planned next: automatic two-page pairing suggestions, reading history.
 
+## [0.4.4] - 2026-12-08
+
+Free software now.
+
+### Changed
+- **Manga Readers Room is now free software under the GNU GPL v3.0 or later.**
+  Earlier versions were source-available with all rights reserved. The name
+  and icon stay reserved for this app (GPL section 7(e)).
+
+### Added
+- Settings › General › About: version, a link to the website, and a link to
+  support development. Supporting is optional and unlocks nothing.
+
+### Fixed
+- **Release builds attach their installers again.** Publishing a release on
+  GitHub no longer cancels its own build. 0.4.3 shipped without downloads;
+  its features are in this release.
+
 ## [0.4.3] - 2026-12-08
 
 What the story is about.

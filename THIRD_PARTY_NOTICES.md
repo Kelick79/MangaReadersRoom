@@ -1,9 +1,10 @@
 # Third-party notices
 
-Manga Readers Room is proprietary software (see [LICENSE](LICENSE)). It is
-built with, and ships, the third-party components below. Each stays under its
-own licence; the app's licence does not change those terms. All of them allow
-use in a commercial, paid app.
+Manga Readers Room is free software under the GNU General Public License
+v3.0 or later (see [LICENSE](LICENSE)). It is built with, and ships, the
+third-party components below. Each stays under its own licence; the app's
+licence does not change those terms. Every one of them may be combined with,
+or shipped alongside, a GPL-3.0 program.
 
 ## Shipped next to the app
 
@@ -30,12 +31,17 @@ them:
 - **MIT, Apache-2.0, BSD-2/3-Clause, ISC, Zlib, BSL-1.0, Unicode-3.0, 0BSD,
   CC0, Unlicense**: permissive. Keep the copyright and licence notices; this
   file and the crates' own licence files do that.
-- **MPL-2.0** (`option-ext`): file-level copyleft. Allowed in a proprietary
-  app as long as that crate's files are not modified (they are not); its
-  source is available on crates.io.
+- **MPL-2.0** (`option-ext`): file-level copyleft, explicitly compatible with
+  the GPL (MPL-2.0 section 3.3). Its files are not modified; its source is
+  on crates.io.
 - Where a crate offers a choice (for example "MIT OR Apache-2.0", or
   "Apache-2.0 OR GPL-2.0-only" for `self_cell`), the app uses it under the
   permissive option.
+- **Apache-2.0** is compatible with GPL-3.0 (not with GPL-2.0, which is why
+  the app is GPL-3.0-or-later).
+- **Fonts** (RIDIBatang under OFL-1.1, egui's built-in fonts under OFL-1.1 and
+  the Ubuntu Font Licence): carried as font data, not as program code. The OFL
+  expressly allows bundling the fonts with any software.
 
 ## Online services
 

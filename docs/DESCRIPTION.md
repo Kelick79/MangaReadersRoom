@@ -9,7 +9,7 @@ release adds or changes something a reader would notice.
 - **Publisher / author:** Kelick - Directed by Human
 - **Website:** https://kelick79.github.io/MangaReadersRoom/ (the feature tour, `docs/index.html`, served by GitHub Pages from `main` → `/docs`)
 - **Category (Store):** Books & reference
-- **Last updated for:** v0.4.3
+- **Last updated for:** v0.4.4
 
 ## Tagline (max 80 characters)
 
@@ -79,6 +79,10 @@ and appear instantly. Other PDFs are drawn by pdfium, the engine in Chrome.
 **Light and clean.** A download of about 11 MB. No extra runtimes to install. It never
 takes over your default apps, and all its data lives in one folder.
 
+**Free and open.** No ads, no account, nothing locked. The source is on
+GitHub under the GNU GPL v3. If you would like to support development, there
+is a link in Settings; it unlocks nothing.
+
 Interface languages: English, Korean, Japanese, Simplified Chinese,
 Traditional Chinese, Spanish, Brazilian Portuguese, French, German, Russian.
 
@@ -87,8 +91,7 @@ Traditional Chinese, Spanish, Brazilian Portuguese, French, German, Russian.
 - Japanese manga mode: right-to-left, two-page spreads, cover alone
 - Automatic single page for wide spreads, one-key pair fixing
 - Settings remembered per series, with per-book exceptions
-- Reading position saved on every page turn
-- Next volume opens from the last page
+- Position saved on every page turn; next volume opens from the last page
 - Fit to page, width, height or original size, with zoom and pan
 - Webtoons open as one continuous vertical scroll
 - GPU high-quality scaling, brightness, contrast and gamma
@@ -104,6 +107,7 @@ Traditional Chinese, Spanish, Brazilian Portuguese, French, German, Russian.
 - Follows Windows light and dark mode
 - 10 interface languages
 - No extra runtimes, never steals default apps, clean uninstall
+- Free and open source (GPL-3.0), no ads, nothing locked
 
 ## Keywords (Store, max 7)
 
