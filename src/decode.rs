@@ -180,10 +180,15 @@ fn worker<T>(shared: Arc<Shared<T>>) {
                 q = shared.cv.wait(q).unwrap();
             }
         };
-        let result = source
-            .read(index)
-            .map_err(|e| e.to_string())
-            .and_then(|bytes| decode_with_mips(&bytes, shared.max_dim));
+        let result = match source.read_pixels(index) {
+            Some(page) => page
+                .map_err(|e| e.to_string())
+                .and_then(|p| mips_of_pixels(p, shared.max_dim)),
+            None => source
+                .read(index)
+                .map_err(|e| e.to_string())
+                .and_then(|bytes| decode_with_mips(&bytes, shared.max_dim)),
+        };
         // The book was closed while this page was being decoded: nobody wants it, so it
         // is dropped here instead of being uploaded.
         let current = || shared.queue.lock().unwrap().generation == generation;
@@ -304,6 +309,22 @@ pub fn decode_with_mips(bytes: &[u8], max_dim: u32) -> Result<((u32, u32), Vec<L
             max_dim,
         ),
     })
+}
+
+/// The mip chain of a page that came as plain pixels (a page pdfium drew).
+pub fn mips_of_pixels(
+    p: crate::source::Pixels,
+    max_dim: u32,
+) -> Result<((u32, u32), Vec<Level>), String> {
+    if p.rgba.len() != p.width as usize * p.height as usize * 4 || p.rgba.is_empty() {
+        return Err("page pixels do not match the page size".into());
+    }
+    let level = Level {
+        width: p.width,
+        height: p.height,
+        pixels: p.rgba,
+    };
+    Ok(chain(level, max_dim))
 }
 
 /// JPEG, decoded straight into the layout the mip chain wants. `None` for anything that
