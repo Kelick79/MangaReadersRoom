@@ -9,11 +9,12 @@ archives, PDFs and text novels. Japanese right-to-left two-page spreads are done
 right, your viewing settings follow each series, and your reading position
 is saved on every page. Nothing extra to install, nothing left behind.
 
-- [Download the latest release](https://github.com/Kelick79/MangaReadersRoom/releases/latest)
-  (installer `setup.exe` or portable zip)
-- [What's new](CHANGELOG.md)
-- [Feature tour with screenshots](docs/index.html): open it in a browser, or
-  serve the `docs/` folder with GitHub Pages
+**[Website and feature tour](https://kelick79.github.io/MangaReadersRoom/)** ·
+**[Download for Windows](https://github.com/Kelick79/MangaReadersRoom/releases/latest)**
+(installer `setup.exe` or portable zip) ·
+[What's new](CHANGELOG.md)
+
+[![Manga Readers Room library](docs/images/library-night.webp)](https://kelick79.github.io/MangaReadersRoom/)
 
 ## Features (v0.4.1)
 
