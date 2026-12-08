@@ -23,5 +23,6 @@ foreach ($l in $lines) {
 }
 if ($count -eq 0) { throw "CHANGELOG.md has no section for $ver" }
 $head = "Manga Readers Room $ver by **Kelick - Directed by Human**."
+$head += " Feature tour: https://kelick79.github.io/MangaReadersRoom/"
 if ($count -gt 1) { $head += " Includes every version since $Since." }
 @($head, "") + $out | Set-Content $Out -Encoding utf8
