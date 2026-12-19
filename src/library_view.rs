@@ -910,6 +910,8 @@ pub enum Action {
     SetSeries(Vec<PathBuf>, String, String),
     VolumeOrder(String, Vec<PathBuf>),
     Reveal(PathBuf),
+    /// Open a folder of the tree in Explorer.
+    OpenFolder(PathBuf),
     RemoveBookmark(usize),
     SaveUi(LibraryUi),
     /// Book information (AI Smart 도서 정보).
@@ -1337,7 +1339,7 @@ impl LibraryView {
                         ui.close();
                     }
                     if ui.button(t("lib.reveal")).clicked() {
-                        out.push(Action::Reveal(path.clone()));
+                        out.push(Action::OpenFolder(path.clone()));
                         ui.close();
                     }
                 });

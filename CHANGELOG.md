@@ -34,6 +34,10 @@ Library folders in your order, rescan one folder, and tidier cover cache.
   background. Hidden books and books on an unplugged drive keep their covers.
   Your book files are never touched: only the app's own cover files in its
   `thumbs` folder are.
+- **"Show in Explorer" on a folder whose name has a space** opened the
+  Documents folder instead. Explorer now opens the right place: a folder in
+  the sidebar's folder tree opens itself, and a book opens its folder with the
+  book selected.
 
 ## [0.5.0] - 2026-12-08
 
