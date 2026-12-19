@@ -26,6 +26,10 @@ Korean and Japanese novels that no longer turn into garbled Latin letters.
   that folder is searched, so new books in one series show up at once even
   when the rest of the drive is large. (The rescan button in the top bar
   still looks through the whole library.)
+- **Pick a novel's text encoding by hand** when the guess is still wrong:
+  *Layout* → *Text encoding* in the novel's top bar (Automatic, UTF-8,
+  Korean, Japanese, Chinese, UTF-16, Western European). The choice is
+  remembered for that book; *Automatic* goes back to detection.
 
 ### Fixed
 - **Korean (and Japanese) text novels sometimes showed as garbled Latin
@@ -39,10 +43,6 @@ Korean and Japanese novels that no longer turn into garbled Latin letters.
   CP949 / Shift-JIS when they read all but a handful of characters, and the
   sample always ends at a line break. Opening is as fast as before (a 4 MB
   Korean novel with broken characters: about 40 ms).
-- **Pick a novel's text encoding by hand** when the guess is still wrong:
-  *Layout* → *Text encoding* in the novel's top bar (Automatic, UTF-8,
-  Korean, Japanese, Chinese, UTF-16, Western European). The choice is
-  remembered for that book; *Automatic* goes back to detection.
 - **Covers of books that left the library are now deleted.** Each book gets
   a small cover picture in the app's data folder; when a library folder was
   taken out, its covers stayed behind for good. Now, a little after start-up,
