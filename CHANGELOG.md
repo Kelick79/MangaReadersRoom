@@ -12,6 +12,33 @@ version adds features and a patch version polishes them.
 Planned next: automatic two-page pairing, margin crop, levels, reading
 history. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
+## [0.5.1] - 2026-12-19
+
+Library folders in your order, rescan one folder, and tidier cover cache.
+
+### Added
+- **Put your library folders in the order you want.** Right-click a library
+  folder in the sidebar and choose *Move up* or *Move down*, or use the arrows
+  next to each folder in Settings → General. The sidebar follows that order.
+- **Rescan works on any folder now**, not only on a whole library folder.
+  Right-click a folder anywhere in the folder tree and choose *Rescan*: only
+  that folder is searched, so new books in one series show up at once even
+  when the rest of the drive is large. (The rescan button in the top bar
+  still looks through the whole library.)
+
+### Fixed
+- **Covers of books that left the library are now deleted.** Each book gets
+  a small cover picture in the app's data folder; when a library folder was
+  taken out, its covers stayed behind for good. Now, a little after start-up,
+  the app deletes the covers that no book in the library uses, in the
+  background. Hidden books and books on an unplugged drive keep their covers.
+  Your book files are never touched: only the app's own cover files in its
+  `thumbs` folder are.
+- **"Show in Explorer" on a folder whose name has a space** opened the
+  Documents folder instead. Explorer now opens the right place: a folder in
+  the sidebar's folder tree opens itself, and a book opens its folder with the
+  book selected.
+
 ## [0.5.0] - 2026-12-08
 
 RAR, 7z, picture EPUB and new picture formats.

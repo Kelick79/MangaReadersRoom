@@ -919,6 +919,21 @@ fn rekey<V>(m: &mut HashMap<String, V>, f: impl Fn(&str) -> Option<String>) -> b
     any
 }
 
+/// Move library folder `r` by `by` places (-1 up, +1 down), clamped to the list.
+/// Returns true if the order changed.
+pub fn move_root(roots: &mut Vec<PathBuf>, r: &Path, by: isize) -> bool {
+    let Some(i) = roots.iter().position(|x| x == r) else {
+        return false;
+    };
+    let j = (i as isize + by).clamp(0, roots.len() as isize - 1) as usize;
+    if i == j {
+        return false;
+    }
+    let p = roots.remove(i);
+    roots.insert(j, p);
+    true
+}
+
 fn dedup_paths(v: &mut Vec<PathBuf>) {
     let mut seen = std::collections::HashSet::new();
     v.retain(|p| seen.insert(p.clone()));
@@ -958,6 +973,20 @@ pub fn now_secs() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn move_root_reorders_and_clamps() {
+        let p = |s: &str| PathBuf::from(s);
+        let mut v = vec![p("/a"), p("/b"), p("/c")];
+        assert!(move_root(&mut v, &p("/c"), -1));
+        assert_eq!(v, [p("/a"), p("/c"), p("/b")]);
+        assert!(move_root(&mut v, &p("/a"), 1));
+        assert_eq!(v, [p("/c"), p("/a"), p("/b")]);
+        assert!(!move_root(&mut v, &p("/c"), -1));
+        assert!(!move_root(&mut v, &p("/b"), 1));
+        assert!(!move_root(&mut v, &p("/x"), 1));
+        assert_eq!(v, [p("/c"), p("/a"), p("/b")]);
+    }
     use crate::layout::ViewMode;
 
     #[test]

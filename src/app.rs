@@ -2155,6 +2155,9 @@ impl App {
                 settings_view::Request::RemoveRoot(r) => {
                     self.lib_action(ctx, library_view::Action::RemoveRoot(r));
                 }
+                settings_view::Request::MoveRoot(r, by) => {
+                    self.lib_action(ctx, library_view::Action::MoveRoot(r, by));
+                }
                 settings_view::Request::ForgetRoot(r) => {
                     self.lib_action(ctx, library_view::Action::ForgetRoot(r));
                 }

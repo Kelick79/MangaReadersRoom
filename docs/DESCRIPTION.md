@@ -105,6 +105,7 @@ Traditional Chinese, Spanish, Brazilian Portuguese, French, German, Russian.
 - Text novels with encoding detection, chapters and table of contents
 - Bookshelf library with covers, series and continue reading
 - Read-next list, star ratings, bookmarks and hidden books
+- Library folders in your own order; rescan just one folder
 - Libraries on external drives: unplugged books wait, greyed out, records kept
 - Pages prepared ahead in the background; a slow drive never freezes the window
 - Series recognised from folders, even for files named only "003"

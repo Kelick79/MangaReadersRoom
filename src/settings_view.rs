@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use eframe::egui;
 
 use crate::gpu::Filters;
-use crate::ui_kit;
+use crate::{icons, ui_kit};
 use manga_readers_room::i18n::{self, t, tf};
 use manga_readers_room::layout::ViewMode;
 use manga_readers_room::settings::{
@@ -46,6 +46,8 @@ pub struct SettingsUi {
 pub enum Request {
     AddRoot,
     RemoveRoot(PathBuf),
+    /// Move a library folder up (-1) or down (+1).
+    MoveRoot(PathBuf, isize),
     /// Take a library folder out and forget every record under it.
     ForgetRoot(PathBuf),
     /// Pick where a library folder lives now.
@@ -557,7 +559,8 @@ fn general_tab(ui: &mut egui::Ui, st: &mut SettingsUi, store: &mut Store, out: &
     });
     ui_kit::section(ui, t("lib.folders"));
     let mut remove = None;
-    for r in &store.roots {
+    let last = store.roots.len().saturating_sub(1);
+    for (i, r) in store.roots.iter().enumerate() {
         let away = store.places.get(r).copied();
         let desc = match away {
             Some(manga_readers_room::presence::Place::Unplugged) => Some(t("lib.unplugged_desc")),
@@ -570,6 +573,17 @@ fn general_tab(ui: &mut egui::Ui, st: &mut SettingsUi, store: &mut Store, out: &
             if ui_kit::icon_button(ui, "✕", t("lib.remove_folder")).clicked() {
                 remove = Some(r.clone());
             }
+            // the list's order is the order of the sidebar's 서재 폴더
+            ui.add_enabled_ui(i < last, |ui| {
+                if ui_kit::vector_button(ui, icons::CHEVRON_DOWN, t("lib.move_down")).clicked() {
+                    out.requests.push(Request::MoveRoot(r.clone(), 1));
+                }
+            });
+            ui.add_enabled_ui(i > 0, |ui| {
+                if ui_kit::vector_button(ui, icons::CHEVRON_UP, t("lib.move_up")).clicked() {
+                    out.requests.push(Request::MoveRoot(r.clone(), -1));
+                }
+            });
         });
         if let Some(desc) = desc {
             // the drive is unplugged or the folder gone: say so, and what can be done

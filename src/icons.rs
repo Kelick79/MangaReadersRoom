@@ -922,6 +922,9 @@ pub const CHEVRON_RIGHT: &[Stroke] = &[(&[[9.00, 18.00], [15.00, 12.00], [9.00, 
 /// lucide `chevron-down`
 pub const CHEVRON_DOWN: &[Stroke] = &[(&[[6.00, 9.00], [12.00, 15.00], [18.00, 9.00]], false)];
 
+/// lucide `chevron-up`
+pub const CHEVRON_UP: &[Stroke] = &[(&[[18.00, 15.00], [12.00, 9.00], [6.00, 15.00]], false)];
+
 /// lucide `plus`
 pub const PLUS: &[Stroke] = &[
     (&[[5.00, 12.00], [19.00, 12.00]], false),

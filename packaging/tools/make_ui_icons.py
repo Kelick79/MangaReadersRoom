@@ -13,6 +13,7 @@ ICONS = {
     "TIDY": "brush-cleaning", "HIDDEN": "eye-off", "QUEUE": "list-ordered", "BOOKMARK": "bookmark",
     "RECENT": "clock", "NEW_VOLUMES": "sparkles", "REVIEW": "circle-help", "FOLDER": "folder", "FOLDER_OPEN": "folder-open",
 "CHEVRON_RIGHT": "chevron-right", "CHEVRON_DOWN": "chevron-down",
+    "CHEVRON_UP": "chevron-up",
     "PLUS": "plus", "SEARCH": "search",
     "REFRESH": "refresh-cw", "SETTINGS": "settings",
 }

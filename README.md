@@ -16,7 +16,7 @@ is saved on every page. Nothing extra to install, nothing left behind.
 
 [![Manga Readers Room library](docs/images/library-night.webp)](https://kelick79.github.io/MangaReadersRoom/)
 
-## Features (v0.4.6)
+## Features (v0.5.1)
 
 - **Japanese manga mode**: right-to-left, two-page spreads, cover alone.
   Wide pages are shown alone automatically; one key fixes pairs that are
@@ -53,7 +53,7 @@ is saved on every page. Nothing extra to install, nothing left behind.
 - **Library home**: cover bookshelf, continue reading, series grouped by
   folder and file name, shelves (reading, unread, finished, hidden, read
   next, bookmarks, recently added, new volumes, needs tidying), a folder
-  tree, Images / Text filter, rating filter (★4 and up …), sorting by rating,
+  tree (library folders in your own order; Rescan any one folder), Images / Text filter, rating filter (★4 and up …), sorting by rating,
   and search, with line icons in the sidebar. Books without a cover picture
   get a cloth-bound cover with the title in gilt serif type. Follows
   Windows light / dark, or pick Night (graphite) or Day (paper and wood).
@@ -147,7 +147,9 @@ in `locales/*.txt`.
 - If `portable.txt` sits next to the exe: `<exe folder>\data`
 - Otherwise: `%APPDATA%\MangaReadersRoom`
 
-Delete that one folder and no trace is left.
+Delete that one folder and no trace is left. Cover pictures (one small JPEG
+per book, in `thumbs`) of books that left the library are deleted on their
+own a little after start-up.
 
 ## Build
 
