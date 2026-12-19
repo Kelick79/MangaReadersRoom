@@ -371,6 +371,7 @@ impl App {
                 self.changed();
             }
             A::Reveal(p) => reveal(&p),
+            A::OpenFolder(p) => open_folder(&p),
             A::RemoveBookmark(i) => {
                 if i < self.store.bookmarks.len() {
                     self.store.bookmarks.remove(i);
@@ -575,17 +576,40 @@ fn guarded(dir: &Path) -> bool {
     files > 10 && books * 3 < files
 }
 
-/// Show a book in Explorer (selected). A volume inside an archive shows the archive.
+/// Explorer reads its own command line: `/select,"C:\a b\c"` works, but the whole
+/// argument in quotes (what `Command::arg` writes for a path with a space) is not
+/// understood and Explorer opens Documents instead. So the line is written by hand.
+#[cfg(windows)]
+fn explorer(args: String) {
+    use std::os::windows::process::CommandExt;
+    let _ = std::process::Command::new("explorer").raw_arg(args).spawn();
+}
+
+/// Windows paths in Explorer's form: backslashes, no quote marks (they cannot be in a
+/// file name anyway).
+#[cfg(windows)]
+fn win_path(p: &Path) -> String {
+    p.display().to_string().replace('/', "\\").replace('"', "")
+}
+
+/// Open a folder itself in Explorer (a folder of the sidebar's tree).
+fn open_folder(p: &Path) {
+    #[cfg(windows)]
+    explorer(format!("\"{}\"", win_path(p)));
+    #[cfg(not(windows))]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(p).spawn();
+    }
+}
+
+/// Show a book in Explorer: its folder opens with the book selected. A volume inside an
+/// archive shows the archive.
 fn reveal(p: &Path) {
     let target = manga_readers_room::source::split_archive_path(p)
         .map(|(a, _)| a)
         .unwrap_or_else(|| p.to_path_buf());
     #[cfg(windows)]
-    {
-        let _ = std::process::Command::new("explorer")
-            .arg(format!("/select,{}", target.display()))
-            .spawn();
-    }
+    explorer(format!("/select,\"{}\"", win_path(&target)));
     #[cfg(not(windows))]
     {
         let dir = if target.is_dir() {
