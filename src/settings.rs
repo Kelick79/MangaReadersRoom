@@ -51,6 +51,10 @@ pub struct BookState {
     /// Taken off the "continue reading" row; opening the book again puts it back.
     #[serde(default)]
     pub off_continue: bool,
+    /// Text novels: the encoding the reader picked by hand (an `encoding_rs` name);
+    /// `None` = detect it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encoding: Option<String>,
 }
 
 /// `wide_ratio` that never treats a page as an already-joined spread.
