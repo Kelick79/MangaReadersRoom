@@ -85,6 +85,8 @@ struct OpenRequest {
     volumes: Option<Vec<String>>,
     /// The volume the reader was in last.
     prefer: Option<PathBuf>,
+    /// Text novels: the encoding the reader picked for this book.
+    encoding: Option<String>,
 }
 
 enum Loaded {
@@ -138,8 +140,12 @@ fn load_book(r: OpenRequest) -> Opened {
         _ => r.path.clone(),
     };
     let result = if source::has_ext(&name(&path), &["txt"]) {
-        std::fs::read(&path)
-            .map(|b| Loaded::Text(manga_readers_room::text::TextDoc::from_bytes(&b)))
+        std::fs::read(&path).map(|b| {
+            Loaded::Text(manga_readers_room::text::TextDoc::from_bytes_as(
+                &b,
+                r.encoding.as_deref(),
+            ))
+        })
     } else {
         source::open(&path).map(|(src, start)| Loaded::Pages(src, start))
     };
@@ -357,6 +363,11 @@ impl App {
             check,
             volumes,
             prefer,
+            encoding: self
+                .store
+                .books
+                .get(&Store::key(path))
+                .and_then(|b| b.encoding.clone()),
         };
         let (tx, rx) = std::sync::mpsc::channel();
         let ctx = self.ctx.clone();
@@ -501,6 +512,35 @@ impl App {
         }
     }
 
+    /// Read the open novel again in another encoding (`None` = detect it), at about the
+    /// same place, and remember the choice for this book.
+    fn set_text_encoding(&mut self, pick: Option<String>) {
+        let Some(tb) = &self.text else { return };
+        let path = tb.path.clone();
+        let progress = tb.progress() as f64;
+        let bytes = match std::fs::read(&path) {
+            Ok(b) => b,
+            Err(e) => {
+                self.error = Some(e.to_string());
+                return;
+            }
+        };
+        let doc = manga_readers_room::text::TextDoc::from_bytes_as(&bytes, pick.as_deref());
+        // offsets count bytes of the decoded text, which change with the encoding
+        let offset = (progress * doc.total_len() as f64) as usize;
+        let mut t = TextBook::from_doc(&path, doc, offset);
+        if let Some(old) = &self.text {
+            t.show_toc = old.show_toc;
+        }
+        self.text = Some(t);
+        self.store
+            .books
+            .entry(Store::key(&path))
+            .or_default()
+            .encoding = pick;
+        self.dirty = true;
+    }
+
     /// Copy the open book's position and view into the store (without writing to disk).
     fn sync_book_state(&mut self) {
         let now = now_secs();
@@ -518,6 +558,7 @@ impl App {
                     fit: own.then_some(b.fit),
                     own_layout: own,
                     off_continue: false,
+                    encoding: None,
                 },
             );
         }
@@ -1248,6 +1289,13 @@ impl App {
         let before = self.store.text_style.clone();
         let mut toc = false;
         let marked = self.bookmark_here().is_some();
+        let detected = tb.doc.encoding;
+        let picked = self
+            .store
+            .books
+            .get(&Store::key(&tb.path))
+            .and_then(|b| b.encoding.clone());
+        let mut pick: Option<Option<String>> = None;
         // both the centre and the right zone edit the style
         let style = std::cell::RefCell::new(self.store.text_style.clone());
         ui_kit::three_zones(
@@ -1334,6 +1382,13 @@ impl App {
                     menu_switch(ui, t("txt.justify"), &mut st.justify, || {});
                     menu_switch(ui, t("txt.indent"), &mut st.indent, || {});
                     ui.separator();
+                    ui_kit::section(ui, t("txt.encoding"));
+                    if let Some(p) = encoding_picker(ui, picked.as_deref(), detected) {
+                        if p != picked {
+                            pick = Some(p);
+                        }
+                    }
+                    ui.separator();
                     if ui.button(t("txt.defaults")).clicked() {
                         *st = Default::default();
                     }
@@ -1343,6 +1398,9 @@ impl App {
         self.store.text_style = style.into_inner();
         if toc && let Some(tb) = &mut self.text {
             tb.show_toc = !tb.show_toc;
+        }
+        if let Some(p) = pick {
+            self.set_text_encoding(p);
         }
         if self.store.text_style != before {
             self.dirty = true;
@@ -2460,6 +2518,43 @@ fn bar_title(ui: &mut egui::Ui, title: &str, sub: &str) {
 }
 
 /// A menu line with a switch on the right.
+/// The novel's encoding: "Automatic (what was detected)" or one picked by hand.
+/// Returns the choice clicked.
+fn encoding_picker(
+    ui: &mut egui::Ui,
+    picked: Option<&str>,
+    detected: &str,
+) -> Option<Option<String>> {
+    let name = |e: &str| match e {
+        "EUC-KR" => t("txt.enc.korean"),
+        "Shift_JIS" => t("txt.enc.japanese"),
+        "GBK" => t("txt.enc.zh_hans"),
+        "Big5" => t("txt.enc.zh_hant"),
+        "windows-1252" => t("txt.enc.western"),
+        _ => "",
+    };
+    let label = |e: &str| match name(e) {
+        "" => e.to_string(),
+        n => format!("{n} ({e})"),
+    };
+    let auto = tf("txt.enc.auto", &[&label(detected)]);
+    let shown = picked.map_or(auto.clone(), label);
+    let mut out = None;
+    // a submenu, not a combo box: a click in a combo box would close the menu around it
+    ui.menu_button(shown, |ui| {
+        if ui.selectable_label(picked.is_none(), auto.as_str()).clicked() {
+            out = Some(None);
+        }
+        ui.separator();
+        for e in manga_readers_room::text::MANUAL {
+            if ui.selectable_label(picked == Some(*e), label(e)).clicked() {
+                out = Some(Some(e.to_string()));
+            }
+        }
+    });
+    out
+}
+
 fn menu_switch(ui: &mut egui::Ui, label: &str, on: &mut bool, mut flipped: impl FnMut()) {
     ui.horizontal(|ui| {
         ui.set_min_height(30.0);

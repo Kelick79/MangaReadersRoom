@@ -102,7 +102,7 @@ Traditional Chinese, Spanish, Brazilian Portuguese, French, German, Russian.
 - JPEG, PNG, WebP, AVIF, JPEG XL, GIF and BMP pages
 - Japanese and Korean file names in old ZIPs shown correctly
 - Scanned PDF pages shown at their original quality, without re-rendering
-- Text novels with encoding detection, chapters and table of contents
+- Text novels with encoding detection (or pick it by hand), chapters and table of contents
 - Bookshelf library with covers, series and continue reading
 - Read-next list, star ratings, bookmarks and hidden books
 - Library folders in your own order; rescan just one folder

@@ -3,7 +3,24 @@
 //! Korean and Japanese `.txt` files are very often not UTF-8 (CP949 / EUC-KR,
 //! Shift-JIS), so we detect the encoding instead of assuming it.
 
-use encoding_rs::Encoding;
+use encoding_rs::{BIG5, EUC_KR, Encoding, GBK, SHIFT_JIS};
+
+/// Encodings the reader can pick by hand when the guess is wrong, by their
+/// `encoding_rs` names.
+pub const MANUAL: &[&str] = &[
+    "UTF-8",
+    "EUC-KR",
+    "Shift_JIS",
+    "GBK",
+    "Big5",
+    "UTF-16LE",
+    "UTF-16BE",
+    "windows-1252",
+];
+
+/// Legacy CJK code pages, most common first among this app's readers. (`EUC-KR` in
+/// `encoding_rs` is the whole of CP949, the extended Hangul included.)
+const CJK: &[&Encoding] = &[EUC_KR, SHIFT_JIS, GBK, BIG5];
 
 /// Decode bytes of unknown encoding. Returns the text and the encoding's name.
 pub fn decode(bytes: &[u8]) -> (String, &'static str) {
@@ -19,23 +36,100 @@ pub fn decode(bytes: &[u8]) -> (String, &'static str) {
     // took half a second. A sample from where the text stops being plain ASCII says the
     // same; the whole file is only read when that guess leaves broken characters.
     const SAMPLE: usize = 128 * 1024;
-    let guess = |part: &[u8]| {
-        let mut det = chardetng::EncodingDetector::new(chardetng::Iso2022JpDetection::Deny);
-        det.feed(part, true);
-        det.guess(None, chardetng::Utf8Detection::Allow)
-    };
     let start = bytes.iter().position(|b| !b.is_ascii()).unwrap_or(0);
-    let sample = &bytes[start..bytes.len().min(start + SAMPLE)];
-    let mut enc = guess(sample);
-    let (mut text, _, broken) = enc.decode(bytes);
-    if broken && sample.len() < bytes.len() {
-        let whole = guess(bytes);
+    // End the sample at a line break: a sample cut through a two-byte character ends
+    // in a broken one, and that alone made the detector give up on CP949 for any
+    // novel longer than the sample. (A newline is never part of a CJK character;
+    // other ASCII bytes can be a second byte in Shift-JIS, GBK, Big5 and CP949.)
+    let mut end = bytes.len().min(start + SAMPLE);
+    if end < bytes.len() {
+        end = bytes[end..]
+            .iter()
+            .take(16 * 1024)
+            .position(|&b| b == b'\n')
+            .map_or(bytes.len(), |i| end + i + 1);
+    }
+    let sample = &bytes[start..end];
+    let mut enc = detect(sample);
+    let (mut text, broken) = enc.decode_without_bom_handling(bytes);
+    // A few broken characters are the file's own (see `detect`); many mean the rest of
+    // the file may say otherwise. Then guess from all of it, and switch only if that
+    // decodes better.
+    if broken && sample.len() < bytes.len() && replacements(&text) * 2000 > text.len() {
+        let whole = detect(&bytes[start..]);
         if whole != enc {
-            enc = whole;
-            text = enc.decode(bytes).0;
+            let (other, _) = whole.decode_without_bom_handling(bytes);
+            if replacements(&other) < replacements(&text) {
+                enc = whole;
+                text = other;
+            }
         }
     }
     (text.into_owned(), enc.name())
+}
+
+/// Decode with an encoding the reader picked (an `encoding_rs` name, see [`MANUAL`]).
+/// `None` for a name it does not know.
+pub fn decode_as(bytes: &[u8], name: &str) -> Option<(String, &'static str)> {
+    let enc = Encoding::for_label(name.as_bytes())?;
+    // a BOM still tells where the text starts; the reader's choice decides the rest
+    let skip = match Encoding::for_bom(bytes) {
+        Some((bom, len)) if bom == enc => len,
+        _ => 0,
+    };
+    let (text, _) = enc.decode_without_bom_handling(&bytes[skip..]);
+    Some((text.into_owned(), enc.name()))
+}
+
+fn replacements(s: &str) -> usize {
+    s.matches('\u{FFFD}').count()
+}
+
+/// The detector's guess, with a second look when it lands on a Western code page.
+///
+/// The detector rules out an encoding at its first invalid byte sequence. Old Korean
+/// and Japanese text files often have one: a character split by a BBS line wrap, a file
+/// cut in the middle of one, a stray byte. Then CP949 was out and the text came up as
+/// Latin-1 mojibake ("ÀÌ¿µµµ"). Windows-1252 decodes every byte, so nothing downstream
+/// noticed. So when the guess is not a CJK code page, each CJK one is tried again: if it
+/// decodes all but a handful of characters, the broken ones are dropped and the
+/// detector is asked whether what is left reads as that language.
+fn detect(sample: &[u8]) -> &'static Encoding {
+    let guess = chardet(sample);
+    if CJK.contains(&guess) || guess == encoding_rs::UTF_8 {
+        return guess;
+    }
+    let high = sample.iter().filter(|b| !b.is_ascii()).count();
+    if high < 64 {
+        return guess;
+    }
+    let mut fallback: Option<(&'static Encoding, usize)> = None;
+    for &enc in CJK {
+        let (text, _) = enc.decode_without_bom_handling(sample);
+        let bad = replacements(&text);
+        let chars = text.chars().filter(|c| !c.is_ascii()).count();
+        // at most one broken character in a hundred, as two-byte characters
+        if bad == 0 || bad * 100 > chars {
+            continue;
+        }
+        let cleaned = text.replace('\u{FFFD}', "");
+        let (bytes, _, _) = enc.encode(&cleaned);
+        let again = chardet(&bytes);
+        // the detector reports CP949 as EUC-KR and may see Shift-JIS as EUC-JP
+        if again == enc || (enc == SHIFT_JIS && again == encoding_rs::EUC_JP) {
+            return enc;
+        }
+        if fallback.is_none_or(|(_, b)| bad < b) {
+            fallback = Some((enc, bad));
+        }
+    }
+    fallback.map_or(guess, |(e, _)| e)
+}
+
+fn chardet(bytes: &[u8]) -> &'static Encoding {
+    let mut det = chardetng::EncodingDetector::new(chardetng::Iso2022JpDetection::Deny);
+    det.feed(bytes, true);
+    det.guess(None, chardetng::Utf8Detection::Allow)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -58,7 +152,14 @@ pub struct TextDoc {
 
 impl TextDoc {
     pub fn from_bytes(bytes: &[u8]) -> Self {
-        let (text, encoding) = decode(bytes);
+        Self::from_bytes_as(bytes, None)
+    }
+
+    /// Like [`from_bytes`](Self::from_bytes), in the encoding the reader picked, if any.
+    pub fn from_bytes_as(bytes: &[u8], encoding: Option<&str>) -> Self {
+        let (text, encoding) = encoding
+            .and_then(|e| decode_as(bytes, e))
+            .unwrap_or_else(|| decode(bytes));
         Self::from_text(&text, encoding)
     }
 
@@ -300,6 +401,100 @@ mod tests {
         let (back, enc) = decode(&sjis);
         assert_eq!(enc, "Shift_JIS");
         assert_eq!(back, line);
+    }
+
+    /// A Korean novel the way old BBS captures come: mostly fine, a few characters broken.
+    fn cp949_novel(repeat: usize) -> (String, Vec<u8>) {
+        let src = "#4670 작가 (abc12 )\r\n[연재] 붉은 탑의 기사 3\r\n\r\n    그날 밤, 성벽 위로 \
+                   바람이 불었다. 기사는 말없이 검을 닦았다. \"내일이면 끝나겠지.\" 소년이 물었다.\r\n"
+            .repeat(repeat);
+        let bytes = EUC_KR.encode(&src).0.into_owned();
+        (src, bytes)
+    }
+
+    #[test]
+    fn cp949_with_a_broken_character_is_still_korean() {
+        let (src, bytes) = cp949_novel(40);
+        // a character split by a line wrap
+        let mut split = bytes.clone();
+        let i = split.iter().position(|&b| b >= 0xB0).unwrap();
+        split.insert(i + 1, b'\n');
+        // a file cut in the middle of a character
+        let mut cut = bytes.clone();
+        cut.push(0xB0);
+        for b in [split, cut] {
+            assert_eq!(chardet(&b), encoding_rs::WINDOWS_1252); // what went wrong before
+            let (text, enc) = decode(&b);
+            assert_eq!(enc, "EUC-KR");
+            assert!(text.contains("기사는 말없이 검을 닦았다"));
+        }
+        assert_eq!(decode(&bytes), (src, "EUC-KR"));
+    }
+
+    #[test]
+    fn a_sample_never_ends_inside_a_character() {
+        // Korean longer than the sample: the old sample was cut at exactly 128 KB, through
+        // a two-byte character whenever that mark fell on its second byte.
+        let (src, base) = cp949_novel(1200);
+        let start = base.iter().position(|b| !b.is_ascii()).unwrap();
+        let mark = start + 128 * 1024;
+        // a few spaces after the first character move the mark onto a second byte
+        let (src, bytes) = (0..8)
+            .map(|k| {
+                let mut b = base.clone();
+                b.splice(start + 2..start + 2, std::iter::repeat_n(b' ', k));
+                let mut s = src.clone();
+                let at = s.char_indices().find(|(_, c)| !c.is_ascii()).unwrap().0;
+                let at = at + s[at..].chars().next().unwrap().len_utf8();
+                s.insert_str(at, &" ".repeat(k));
+                (s, b)
+            })
+            .find(|(_, b)| {
+                let run = b[..mark].iter().rev().take_while(|x| !x.is_ascii()).count();
+                !b[mark].is_ascii() && run % 2 == 1
+            })
+            .unwrap();
+        assert_eq!(chardet(&bytes[start..mark]), encoding_rs::WINDOWS_1252);
+        assert_eq!(decode(&bytes), (src, "EUC-KR"));
+    }
+
+    #[test]
+    fn shift_jis_with_a_broken_character_is_still_japanese() {
+        let src =
+            "第三章　夜明け\r\nその夜、城壁の上を風が吹いた。騎士は黙って剣を拭いていた。\r\n"
+                .repeat(40);
+        let mut bytes = SHIFT_JIS.encode(&src).0.into_owned();
+        bytes.push(0x82); // cut after a lead byte
+        let (text, enc) = decode(&bytes);
+        assert_eq!(enc, "Shift_JIS");
+        assert!(text.starts_with("第三章"));
+    }
+
+    #[test]
+    fn western_text_stays_western() {
+        let src = "Il était une fois, dans un château près de la forêt, une fée très âgée \
+                   qui révait d'été. Ça commençait à la fenêtre où l'on voyait l'église.\r\n"
+            .repeat(60);
+        let bytes = encoding_rs::WINDOWS_1252.encode(&src).0.into_owned();
+        assert_eq!(decode(&bytes), (src, "windows-1252"));
+        let src = "Жил-был старик со своею старухой у самого синего моря; они жили в ветхой \
+                   землянке ровно тридцать лет и три года.\r\n"
+            .repeat(60);
+        let bytes = encoding_rs::WINDOWS_1251.encode(&src).0.into_owned();
+        assert_eq!(decode(&bytes), (src, "windows-1251"));
+    }
+
+    #[test]
+    fn a_picked_encoding_wins() {
+        let (src, bytes) = cp949_novel(5);
+        assert_eq!(decode_as(&bytes, "EUC-KR").unwrap(), (src, "EUC-KR"));
+        assert_eq!(decode_as(&bytes, "windows-1252").unwrap().1, "windows-1252");
+        assert!(decode_as(&bytes, "nonsense").is_none());
+        let d = TextDoc::from_bytes_as(&bytes, Some("EUC-KR"));
+        assert_eq!(d.encoding, "EUC-KR");
+        for name in MANUAL {
+            assert!(decode_as(b"abc", name).is_some(), "{name}");
+        }
     }
 
     #[test]

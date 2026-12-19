@@ -14,7 +14,8 @@ history. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## [0.5.1] - 2026-12-19
 
-Library folders in your order, rescan one folder, and tidier cover cache.
+Library folders in your order, rescan one folder, tidier cover cache, and
+Korean and Japanese novels that no longer turn into garbled Latin letters.
 
 ### Added
 - **Put your library folders in the order you want.** Right-click a library
@@ -27,6 +28,21 @@ Library folders in your order, rescan one folder, and tidier cover cache.
   still looks through the whole library.)
 
 ### Fixed
+- **Korean (and Japanese) text novels sometimes showed as garbled Latin
+  letters** such as "ÀÌ¿µµµ". Two causes, both fixed:
+  - one broken character anywhere in the file (common in old BBS-era text
+    files: a character split by a line wrap, or a file cut short) made the
+    encoding detector give up on CP949 and read the file as Western European;
+  - since 0.4.6, a long novel was judged from its first 128 KB, and when that
+    cut fell in the middle of a Korean character, the same thing happened.
+  The detector now looks again when it lands on a Western encoding and keeps
+  CP949 / Shift-JIS when they read all but a handful of characters, and the
+  sample always ends at a line break. Opening is as fast as before (a 4 MB
+  Korean novel with broken characters: about 40 ms).
+- **Pick a novel's text encoding by hand** when the guess is still wrong:
+  *Layout* → *Text encoding* in the novel's top bar (Automatic, UTF-8,
+  Korean, Japanese, Chinese, UTF-16, Western European). The choice is
+  remembered for that book; *Automatic* goes back to detection.
 - **Covers of books that left the library are now deleted.** Each book gets
   a small cover picture in the app's data folder; when a library folder was
   taken out, its covers stayed behind for good. Now, a little after start-up,

@@ -47,7 +47,8 @@ is saved on every page. Nothing extra to install, nothing left behind.
   exe and loads only when needed. PDFs with real text count as text books in
   the library.
 - **Text novels (.txt)**: encoding detection (UTF-8, UTF-16, CP949,
-  Shift-JIS), two-page book layout, four themes, a font menu (bundled
+  Shift-JIS; it copes with a few broken characters, and you can pick the
+  encoding by hand), two-page book layout, four themes, a font menu (bundled
   RIDIBatang, installed reading fonts such as Batang, Malgun Gothic, Nanum or
   Noto, or any font file), size, line spacing, margins, chapters and table of contents.
 - **Library home**: cover bookshelf, continue reading, series grouped by
