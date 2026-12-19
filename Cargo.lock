@@ -1919,7 +1919,7 @@ checksum = "4c7861572250348d13073a9035c6a83f3e583ec9a76a65ce92f338fe1107d8f5"
 
 [[package]]
 name = "manga-readers-room"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "bytemuck",
  "chardetng",

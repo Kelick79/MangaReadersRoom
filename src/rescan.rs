@@ -21,7 +21,13 @@ pub struct Input {
     pub known: Vec<PathBuf>,
     pub archives: HashMap<String, Vec<String>>,
     pub serials: HashMap<String, u32>,
+    /// Look only in this folder (one inside a library folder, or a library folder
+    /// itself): known books elsewhere are left as they are.
+    pub only: Option<PathBuf>,
 }
+
+/// How many folders deep a library folder is searched for books.
+const DEPTH: usize = 6;
 
 impl Input {
     pub fn of(store: &Store) -> Self {
@@ -31,7 +37,18 @@ impl Input {
             known: store.entries.iter().map(|e| e.path.clone()).collect(),
             archives: store.archives.clone(),
             serials: store.root_serials.clone(),
+            only: None,
         }
+    }
+
+    /// The same, for a scan of one folder only.
+    pub fn of_folder(store: &Store, dir: &Path) -> Self {
+        let mut i = Self::of(store);
+        if i.roots.iter().any(|r| dir.starts_with(r)) {
+            i.known.retain(|p| p.starts_with(dir));
+            i.only = Some(dir.to_path_buf());
+        }
+        i
     }
 }
 
@@ -106,9 +123,25 @@ pub fn scan(input: Input) -> Found {
             serials.insert(Store::key(r), s);
         }
     }
-    let mut books: Vec<(PathBuf, Kind, u64)> = roots
+    // One folder only: walked as deep as the full scan would reach under it. A drive
+    // that came back under another letter, or a folder whose library folder cannot be
+    // read, falls back to the whole library.
+    let only = input
+        .only
+        .as_ref()
+        .filter(|_| moved.is_empty())
+        .and_then(|d| {
+            let root = roots.iter().find(|r| d.starts_with(r))?;
+            let below = d.strip_prefix(root).ok()?.components().count();
+            Some((d.clone(), DEPTH.saturating_sub(below)))
+        });
+    let walk: Vec<(PathBuf, usize)> = match &only {
+        Some(o) => vec![o.clone()],
+        None => roots.iter().map(|r| (r.clone(), DEPTH)).collect(),
+    };
+    let mut books: Vec<(PathBuf, Kind, u64)> = walk
         .iter()
-        .flat_map(|r| library::scan(r, 6))
+        .flat_map(|(r, depth)| library::scan(r, *depth))
         .filter(|(p, _, _)| !excluded.iter().any(|x| p.starts_with(x)))
         .collect();
     let probed = library::expand_archives(&mut books, &input.archives);
@@ -335,6 +368,33 @@ mod tests {
             ..Default::default()
         });
         (s, a)
+    }
+
+    #[test]
+    fn a_folder_scan_looks_only_in_that_folder() {
+        let t = tmp("folder");
+        let (mut s, a) = library(&t.0);
+        // a new book in Series A, and the lone book deleted in Other
+        let b = book(&t.0.join("Series A"), "Series A 03.cbz", 40);
+        let lone = t.0.join("Other").join("Lone book.cbz");
+        std::fs::remove_file(&lone).unwrap();
+        let m = {
+            let f = scan(Input::of_folder(&s, &t.0.join("Series A")));
+            merge(&mut s, f)
+        };
+        assert_eq!(m.newly_missing, 0, "Other was not looked at");
+        assert_eq!(entry(&s, &lone).missing, 0);
+        assert_eq!(entry(&s, &b).missing, 0);
+        assert_eq!(s.entries.len(), 4);
+        assert_eq!(entry(&s, &a).rating, 4);
+        // Other on its own then notices its book is gone
+        let m = {
+            let f = scan(Input::of_folder(&s, &t.0.join("Other")));
+            merge(&mut s, f)
+        };
+        assert_eq!(m.newly_missing, 1);
+        // a folder outside the library means the whole library
+        assert!(Input::of_folder(&s, Path::new("/elsewhere")).only.is_none());
     }
 
     #[test]

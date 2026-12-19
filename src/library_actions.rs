@@ -270,6 +270,11 @@ impl App {
                 }
             }
             A::RemoveRoot(r) => self.remove_root(&r, true),
+            A::MoveRoot(r, by) => {
+                if settings::move_root(&mut self.store.roots, &r, by) {
+                    self.changed();
+                }
+            }
             A::ExcludeFolder(p) => {
                 if !self.store.excluded.contains(&p) {
                     self.store.excluded.push(p.clone());
@@ -285,6 +290,7 @@ impl App {
                 );
             }
             A::Rescan => self.bg.rescan(ctx, &self.store),
+            A::RescanFolder(dir) => self.bg.rescan_in(ctx, &self.store, Some(&dir)),
             A::Theme(th) => {
                 self.store.ui_theme = th;
                 self.dirty = true;

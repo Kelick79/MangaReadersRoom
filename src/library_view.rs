@@ -177,6 +177,9 @@ pub struct Background {
     pdfq: Arc<PdfQueue>,
     pdf_rx: Receiver<(PathBuf, Kind)>,
     frame: u64,
+    /// When the app started; old covers are tidied once, a little after.
+    born: std::time::Instant,
+    pruned: bool,
 }
 
 impl Drop for Background {
@@ -282,6 +285,8 @@ impl Background {
             thumb_dir: settings::data_dir().join("thumbs"),
             scan_news: None,
             frame: 0,
+            born: std::time::Instant::now(),
+            pruned: false,
             pdfq,
             pdf_rx: prx,
         }
@@ -324,11 +329,20 @@ impl Background {
     /// gone from disk happens there too, so a slow or sleeping drive never stalls the UI.
     /// A folder that cannot be read (unplugged drive) is left alone: see `rescan`.
     pub fn rescan(&mut self, ctx: &egui::Context, store: &Store) {
+        self.rescan_in(ctx, store, None);
+    }
+
+    /// Scan one folder of the library (a library folder or any folder inside one), or
+    /// the whole library with `None`.
+    pub fn rescan_in(&mut self, ctx: &egui::Context, store: &Store, dir: Option<&Path>) {
         if store.roots.is_empty() || self.scanning {
             return;
         }
         self.scanning = true;
-        let input = rescan::Input::of(store);
+        let input = match dir {
+            Some(d) => rescan::Input::of_folder(store, d),
+            None => rescan::Input::of(store),
+        };
         let (tx, ctx) = (self.scan_tx.clone(), ctx.clone());
         std::thread::spawn(move || {
             let _ = tx.send(rescan::scan(input));
@@ -470,7 +484,42 @@ impl Background {
         if kinds {
             store.regroup();
         }
+        self.prune_covers(ctx, store);
         changed
+    }
+
+    /// Once per run, when the start-up scan is done and the app has settled, delete the
+    /// cached covers of books that are no longer in the library (folder taken out, file
+    /// gone). Off the UI thread; only the app's own cover files are touched.
+    fn prune_covers(&mut self, ctx: &egui::Context, store: &Store) {
+        const SETTLE: std::time::Duration = std::time::Duration::from_secs(20);
+        if self.pruned || self.scanning {
+            return;
+        }
+        let waited = self.born.elapsed();
+        if waited < SETTLE {
+            // an idle window draws no frames: ask for one when it is time
+            ctx.request_repaint_after(SETTLE - waited);
+            return;
+        }
+        self.pruned = true;
+        // An empty library may be one that failed to load: never wipe the covers then.
+        if store.entries.is_empty() {
+            return;
+        }
+        let keep: std::collections::HashSet<String> = store
+            .entries
+            .iter()
+            .map(|e| library::thumb_name(&e.path))
+            .collect();
+        // a cover written from now on belongs to a book just added: leave it
+        let cutoff = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        let dir = self.thumb_dir.clone();
+        let _ = std::thread::Builder::new()
+            .name("thumb-prune".into())
+            .spawn(move || {
+                library::prune_thumbs(&dir, &keep, cutoff);
+            });
     }
 
     /// Drop the covers shown longest ago once too many are loaded.
@@ -840,8 +889,12 @@ pub enum Action {
     OpenAt(PathBuf, usize, usize),
     AddRoot,
     RemoveRoot(PathBuf),
+    /// Move a library folder up (-1) or down (+1) in the list.
+    MoveRoot(PathBuf, isize),
     ExcludeFolder(PathBuf),
     Rescan,
+    /// Look for new and gone books in one folder only.
+    RescanFolder(PathBuf),
     OpenFile,
     Theme(UiTheme),
     Language(Option<String>),
@@ -1228,11 +1281,28 @@ impl LibraryView {
                 let path = f.path.clone();
                 let root_path = root.clone();
                 let count = f.count;
+                let at = store.roots.iter().position(|r| r == &f.path);
+                let (can_up, can_down) = match at {
+                    Some(i) => (i > 0, i + 1 < store.roots.len()),
+                    None => (false, false),
+                };
                 resp.context_menu(|ui| {
+                    // 다시 찾기 on any folder looks in that folder only: quicker on a big drive
+                    if ui.button(t("lib.rescan")).clicked() {
+                        out.push(Action::RescanFolder(path.clone()));
+                        ui.close();
+                    }
                     if is_root {
-                        if ui.button(t("lib.rescan")).clicked() {
-                            out.push(Action::Rescan);
+                        if can_up && ui.button(t("lib.move_up")).clicked() {
+                            out.push(Action::MoveRoot(path.clone(), -1));
                             ui.close();
+                        }
+                        if can_down && ui.button(t("lib.move_down")).clicked() {
+                            out.push(Action::MoveRoot(path.clone(), 1));
+                            ui.close();
+                        }
+                        if can_up || can_down {
+                            ui.separator();
                         }
                         if ui
                             .button(t("lib.relocate"))

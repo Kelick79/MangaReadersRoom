@@ -635,6 +635,46 @@ pub fn thumb_name(path: &Path) -> String {
     format!("{:016x}.jpg", h.finish())
 }
 
+/// Delete cached covers that no book in the library uses any more: books hidden stay
+/// (the 숨긴 책 shelf shows them), books on an unplugged drive stay (their covers could
+/// not be made again until it is back); only books that left the library entirely, by
+/// a folder taken out or a file gone for good, lose theirs. Only files this app names
+/// (`thumb_name`: 16 hex digits + `.jpg`) directly inside `dir` are ever touched, and
+/// none written after `cutoff`, so a cover made for a book added meanwhile survives.
+/// Returns the number of files and bytes removed.
+pub fn prune_thumbs(
+    dir: &Path,
+    keep: &std::collections::HashSet<String>,
+    cutoff: std::time::SystemTime,
+) -> (usize, u64) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return (0, 0);
+    };
+    let (mut n, mut bytes) = (0, 0);
+    for ent in rd.flatten() {
+        let name = ent.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let ours = name.len() == 20
+            && name.ends_with(".jpg")
+            && name[..16].bytes().all(|b| b.is_ascii_hexdigit());
+        if !ours || keep.contains(name) {
+            continue;
+        }
+        // never follow a link, never touch a folder
+        let Ok(md) = std::fs::symlink_metadata(ent.path()) else {
+            continue;
+        };
+        if !md.file_type().is_file() || md.modified().map_or(true, |t| t > cutoff) {
+            continue;
+        }
+        if std::fs::remove_file(ent.path()).is_ok() {
+            n += 1;
+            bytes += md.len();
+        }
+    }
+    (n, bytes)
+}
+
 /// Decode the first page of a comic and return a JPEG thumbnail `height` pixels tall.
 pub fn make_thumbnail(path: &Path, height: u32) -> Option<Vec<u8>> {
     crate::decode::ensure_formats();
@@ -808,5 +848,35 @@ mod tests {
         assert_ne!(id.group, other.group);
         let nested = identify(&a.join("하나비/03"));
         assert_eq!((nested.volume, nested.group), (Some(3), id.group));
+    }
+
+    #[test]
+    fn prune_thumbs_keeps_live_covers_and_foreign_files() {
+        use std::collections::HashSet;
+        let dir = std::env::temp_dir().join(format!("mrr-prune-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        let live = thumb_name(Path::new("/books/a.cbz"));
+        let gone = thumb_name(Path::new("/books/b.cbz"));
+        for f in [
+            &live,
+            &gone,
+            &"notes.txt".to_string(),
+            &"0123456789abcdeg.jpg".to_string(),
+        ] {
+            std::fs::write(dir.join(f), b"x").unwrap();
+        }
+        let keep: HashSet<String> = [live.clone()].into();
+        // a cutoff in the past protects everything (covers made "just now")
+        let past = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        assert_eq!(prune_thumbs(&dir, &keep, past), (0, 0));
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+        assert_eq!(prune_thumbs(&dir, &keep, later), (1, 1));
+        assert!(dir.join(&live).exists() && !dir.join(&gone).exists());
+        assert!(dir.join("notes.txt").exists() && dir.join("0123456789abcdeg.jpg").exists());
+        assert!(dir.join("sub").is_dir());
+        // a missing folder is fine
+        assert_eq!(prune_thumbs(&dir.join("nope"), &keep, later), (0, 0));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
