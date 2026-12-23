@@ -1017,6 +1017,13 @@ fn cli_card(
                     )
                     .wrap(),
                 );
+                // what the search found but could not use, so the cause is visible
+                for n in &store.meta.cli_notes {
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(n).size(11.0).color(p.dim))
+                            .wrap(),
+                    );
+                }
             }
         });
 }

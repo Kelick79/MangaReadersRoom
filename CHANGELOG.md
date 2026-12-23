@@ -12,7 +12,23 @@ version adds features and a patch version polishes them.
 Planned next: automatic two-page pairing, margin crop, levels, reading
 history. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
+## [0.5.2] - 2026-12-23
+
+Codex found again, and tidier Settings.
+
 ### Fixed
+- **Codex CLI 0.180 and later is found again.** Codex's Windows installer
+  now makes its `bin` folder a link into `.codex\packages\standalone`,
+  which Explorer and this app could not follow. The app now goes to the
+  release Codex is using directly (the newest one by version number if that
+  cannot be read), and also checks the copy the Codex desktop app keeps,
+  npm's own `codex.exe`, and, as a last resort, asks PowerShell where
+  `codex` is.
+- A program file you chose with **Choose file…** that has since gone (for
+  example after a Codex update) no longer leaves the tool "not installed":
+  the app goes back to finding it automatically.
+- When a tool is not found, its card lists the places that were there but
+  could not be used, so the cause is visible.
 - **Settings text no longer runs under the buttons.** A description or folder
   path long enough to wrap onto a second line used to cover the link or switch
   on its right (most visibly *Support development* in Settings → General). Text

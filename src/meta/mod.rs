@@ -381,6 +381,9 @@ pub struct MetaStore {
     /// Path and version of each CLI found, for Settings.
     #[serde(skip)]
     pub cli_found: Vec<(CliKind, String, Option<String>)>,
+    /// What the last search ran into (paths there but unusable), for Settings.
+    #[serde(skip)]
+    pub cli_notes: Vec<String>,
     /// The last connection test of each CLI: (worked, message).
     #[serde(skip)]
     pub cli_checks: HashMap<CliKind, (bool, String)>,

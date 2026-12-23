@@ -65,6 +65,21 @@ impl App {
                 .iter()
                 .map(|c| (c.kind, c.path.display().to_string(), c.version.clone()))
                 .collect();
+            self.store.meta.cli_notes = ai::search_notes();
+            // a file the reader chose that is gone (an update moved it): back to looking
+            // for it automatically, so the next update cannot strand it again
+            for kind in [CliKind::Claude, CliKind::Codex] {
+                let chosen = self.store.meta_prefs.path_mut(kind).trim().to_string();
+                if !chosen.is_empty()
+                    && !found
+                        .iter()
+                        .any(|c| c.kind == kind && c.path == std::path::Path::new(&chosen))
+                {
+                    log::info!("chosen {} file is gone; looking for it automatically", kind.name());
+                    self.store.meta_prefs.path_mut(kind).clear();
+                    self.dirty = true;
+                }
+            }
             self.meta.clis = found;
             self.meta.detect_rx = None;
             self.store.meta.detecting = false;
