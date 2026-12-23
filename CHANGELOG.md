@@ -14,7 +14,7 @@ history. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## [0.5.2] - 2026-12-23
 
-Codex found again.
+Codex found again, and tidier Settings.
 
 ### Fixed
 - **Codex CLI 0.180 and later is found again.** Codex's Windows installer
@@ -29,6 +29,13 @@ Codex found again.
   the app goes back to finding it automatically.
 - When a tool is not found, its card lists the places that were there but
   could not be used, so the cause is visible.
+- **Settings text no longer runs under the buttons.** A description or folder
+  path long enough to wrap onto a second line used to cover the link or switch
+  on its right (most visibly *Support development* in Settings → General). Text
+  now wraps before it gets there, on every settings page and in every language.
+- **Long section names stay in the left column of Settings.** In Russian,
+  Spanish, Portuguese and French some ran into the page beside them; they now
+  wrap onto a second line.
 
 ## [0.5.1] - 2026-12-19
 
