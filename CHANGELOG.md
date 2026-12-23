@@ -17,6 +17,9 @@ history. See [docs/ROADMAP.md](docs/ROADMAP.md).
   path long enough to wrap onto a second line used to cover the link or switch
   on its right (most visibly *Support development* in Settings → General). Text
   now wraps before it gets there, on every settings page and in every language.
+- **Long section names stay in the left column of Settings.** In Russian,
+  Spanish, Portuguese and French some ran into the page beside them; they now
+  wrap onto a second line.
 
 ## [0.5.1] - 2026-12-19
 

@@ -167,40 +167,74 @@ pub fn section(ui: &mut Ui, text: &str) {
 ///
 /// The control is laid out first and the text wraps in what is left of the width;
 /// the other way round, text long enough to wrap takes the whole row and the control
-/// lands on top of it.
+/// lands on top of it. When the control leaves too little width for the label (wide
+/// choices in French), it goes on its own line under the text.
 pub fn row(ui: &mut Ui, label: &str, desc: Option<&str>, control: impl FnOnce(&mut Ui)) {
     const GAP: f32 = 16.0;
+    /// The narrowest a label may be squeezed to beside its control.
+    const MIN_LABEL: f32 = 110.0;
     let p = pal(ui);
     let first = Rect::from_min_size(ui.cursor().min, Vec2::new(ui.available_width(), ROW_H));
-    let mut cui = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(first)
-            .layout(Layout::right_to_left(Align::Center)),
-    );
-    control(&mut cui);
-    let control_rect = cui.min_rect();
+    let label_w = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), FontId::proportional(14.0), p.ink)
+        .size()
+        .x;
+    let fits = |control_w: f32| first.width() - control_w - GAP >= label_w.min(MIN_LABEL);
+    // The control's width is only known once it is drawn, so remember it.
+    let id = ui.scope_id().with(("row-control-w", label));
+    let known: Option<f32> = ui.ctx().data(|d| d.get_temp(id));
+    let stacked = known.is_some_and(|w| !fits(w));
 
     let lh = 19.0 + if desc.is_some() { 18.0 } else { 0.0 };
     let top = ((ROW_H - lh) / 2.0).max(4.0);
-    let text_w = (control_rect.left() - GAP - first.left()).max(0.0);
-    let mut tui = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(Rect::from_min_size(
-                first.min + egui::vec2(0.0, top),
-                Vec2::new(text_w, ROW_H - top),
-            ))
-            .layout(Layout::top_down(Align::Min)),
-    );
-    tui.spacing_mut().item_spacing.y = 2.0;
-    tui.add(egui::Label::new(RichText::new(label).size(14.0)).wrap());
-    if let Some(d) = desc {
-        tui.add(egui::Label::new(RichText::new(d).size(12.0).color(p.dim)).wrap());
+    let text = |ui: &mut Ui, width: f32| {
+        let mut tui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(Rect::from_min_size(
+                    first.min + egui::vec2(0.0, top),
+                    Vec2::new(width.max(0.0), ROW_H - top),
+                ))
+                .layout(Layout::top_down(Align::Min)),
+        );
+        tui.spacing_mut().item_spacing.y = 2.0;
+        tui.add(egui::Label::new(RichText::new(label).size(14.0)).wrap());
+        if let Some(d) = desc {
+            tui.add(egui::Label::new(RichText::new(d).size(12.0).color(p.dim)).wrap());
+        }
+        tui.min_rect().bottom()
+    };
+    let control = |ui: &mut Ui, rect: Rect| {
+        let mut cui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(rect)
+                .layout(Layout::right_to_left(Align::Center)),
+        );
+        control(&mut cui);
+        cui.min_rect()
+    };
+    let (control_rect, bottom) = if stacked {
+        let y = text(ui, first.width()) + 6.0;
+        let line = Rect::from_min_size(
+            egui::pos2(first.left(), y),
+            Vec2::new(first.width(), CONTROL_H),
+        );
+        let c = control(ui, line);
+        (c, c.bottom() + 6.0)
+    } else {
+        let c = control(ui, first);
+        let text_bottom = text(ui, c.left() - GAP - first.left());
+        let bottom = first.bottom().max(c.bottom()).max(text_bottom + 6.0);
+        (c, bottom)
+    };
+    let w = control_rect.width();
+    if known != Some(w) {
+        ui.ctx().data_mut(|d| d.insert_temp(id, w));
+        if fits(w) == stacked {
+            // drawn the wrong way round: lay this frame out again before it is shown
+            ui.ctx().request_discard("settings row control width");
+        }
     }
-
-    let bottom = first
-        .bottom()
-        .max(control_rect.bottom())
-        .max(tui.min_rect().bottom() + 6.0);
     let r = Rect::from_min_max(first.min, egui::pos2(first.right(), bottom));
     ui.allocate_rect(r, Sense::hover());
     ui.painter().hline(
@@ -300,12 +334,19 @@ mod tests {
     use super::*;
 
     /// Draw one row `width` wide; returns the control's rect and every text's rect.
-    fn draw_row(width: f32, label: &str, desc: Option<&str>) -> (Rect, Vec<(String, Rect)>) {
+    fn draw_row(
+        width: f32,
+        control_w: f32,
+        label: &str,
+        desc: Option<&str>,
+    ) -> (Rect, Vec<(String, Rect)>) {
         let mut control = Rect::NOTHING;
         let mut out = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
             ui.set_max_width(width);
             row(ui, label, desc, |ui| {
-                control = ui.button("Support").rect;
+                control = ui
+                    .add_sized([control_w, 20.0], egui::Button::new("Support"))
+                    .rect;
             });
         });
         // nothing uploads the font texture here; egui asks for that to be said
@@ -334,11 +375,19 @@ mod tests {
             (path, None),
             ("Short", None),
         ] {
-            let (control, texts) = draw_row(440.0, label, desc);
+            let (control, texts) = draw_row(440.0, 70.0, label, desc);
             assert!(control.right() <= 450.0, "control pushed out: {control:?}");
             for (t, r) in texts {
                 assert!(r.right() < control.left(), "{t:?} {r:?} under {control:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_wide_control_goes_under_its_label() {
+        let (control, texts) = draw_row(440.0, 380.0, "À l'ouverture d'un livre", None);
+        let (_, label) = &texts[0];
+        assert!(label.height() < 24.0, "label squeezed: {label:?}");
+        assert!(label.bottom() <= control.top(), "{label:?} {control:?}");
     }
 }

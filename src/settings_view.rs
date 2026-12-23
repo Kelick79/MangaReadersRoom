@@ -130,7 +130,7 @@ pub fn show(
                         (Tab::Novel, "📝", "set.tab.novel"),
                         (Tab::General, "⚙", "set.tab.general"),
                     ] {
-                        if nav_item(ui, &format!("{icon}  {}", t(key)), st.tab == tab) {
+                        if nav_item(ui, icon, t(key), st.tab == tab) {
                             st.tab = tab;
                             st.confirm_reset = None;
                         }
@@ -181,28 +181,40 @@ pub fn show(
     out
 }
 
-fn nav_item(ui: &mut egui::Ui, text: &str, on: bool) -> bool {
+/// One section in the left column. A name too long for the column (Russian, French)
+/// wraps onto a second line, and the item grows with it.
+fn nav_item(ui: &mut egui::Ui, icon: &str, name: &str, on: bool) -> bool {
+    const W: f32 = 168.0;
+    const TEXT_LEFT: f32 = 20.0;
+    const TEXT_RIGHT: f32 = 12.0;
     let p = ui_kit::pal(ui);
-    let (r, resp) = ui.allocate_exact_size(egui::vec2(168.0, 36.0), egui::Sense::click());
-    let r = r.shrink2(egui::vec2(8.0, 1.0));
+    let font = egui::FontId::proportional(14.0);
+    let color = if on { p.ink } else { p.dim };
+    let icon = ui
+        .painter()
+        .layout_no_wrap(format!("{icon}  "), font.clone(), color);
+    let name_x = TEXT_LEFT + icon.size().x;
+    let name = ui
+        .painter()
+        .layout(name.to_string(), font, color, W - TEXT_RIGHT - name_x);
+    let h = (name.size().y + 14.0).max(36.0);
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(W, h), egui::Sense::click());
+    let bg = r.shrink2(egui::vec2(8.0, 1.0));
     if on {
         ui.painter()
-            .rect_filled(r, 8.0, p.accent.gamma_multiply(0.14));
+            .rect_filled(bg, 8.0, p.accent.gamma_multiply(0.14));
         ui.painter().rect_filled(
-            egui::Rect::from_min_size(r.min, egui::vec2(3.0, r.height())),
+            egui::Rect::from_min_size(bg.min, egui::vec2(3.0, bg.height())),
             2.0,
             p.accent,
         );
     } else if resp.hovered() {
-        ui.painter().rect_filled(r, 8.0, p.panel2);
+        ui.painter().rect_filled(bg, 8.0, p.panel2);
     }
-    ui.painter().text(
-        egui::pos2(r.left() + 12.0, r.center().y),
-        egui::Align2::LEFT_CENTER,
-        text,
-        egui::FontId::proportional(14.0),
-        if on { p.ink } else { p.dim },
-    );
+    for (x, galley) in [(TEXT_LEFT, icon), (name_x, name)] {
+        let pos = egui::pos2(r.left() + x, r.center().y - galley.size().y / 2.0);
+        ui.painter().galley(pos, galley, color);
+    }
     resp.clicked()
 }
 
@@ -1007,4 +1019,32 @@ fn cli_card(
                 );
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_section_names_stay_in_the_left_column() {
+        for name in [
+            "Сохранение и история",
+            "Sauvegarde et historique",
+            "General",
+        ] {
+            let mut right = 0.0;
+            let mut out = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
+                right = ui.cursor().left() + 168.0;
+                nav_item(ui, "💾", name, false);
+            });
+            // nothing uploads the font texture here; egui asks for that to be said
+            out.textures_delta.clear();
+            for s in &out.shapes {
+                if let egui::Shape::Text(t) = &s.shape {
+                    let r = t.visual_bounding_rect();
+                    assert!(r.right() <= right - 8.0, "{name:?} {r:?} past {right}");
+                }
+            }
+        }
+    }
 }
