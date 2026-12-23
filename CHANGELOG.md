@@ -12,6 +12,12 @@ version adds features and a patch version polishes them.
 Planned next: automatic two-page pairing, margin crop, levels, reading
 history. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
+### Fixed
+- **Settings text no longer runs under the buttons.** A description or folder
+  path long enough to wrap onto a second line used to cover the link or switch
+  on its right (most visibly *Support development* in Settings → General). Text
+  now wraps before it gets there, on every settings page and in every language.
+
 ## [0.5.1] - 2026-12-19
 
 Library folders in your order, rescan one folder, tidier cover cache, and

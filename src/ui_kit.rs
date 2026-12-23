@@ -162,32 +162,47 @@ pub fn section(ui: &mut Ui, text: &str) {
     ui.add_space(2.0);
 }
 
-/// A settings row: label (and an optional one-line explanation) on the left, the
-/// control right-aligned, at least 44 pt tall, with a faint line under it.
+/// A settings row: label (and an optional explanation) on the left, the control
+/// right-aligned, at least 44 pt tall, with a faint line under it.
+///
+/// The control is laid out first and the text wraps in what is left of the width;
+/// the other way round, text long enough to wrap takes the whole row and the control
+/// lands on top of it.
 pub fn row(ui: &mut Ui, label: &str, desc: Option<&str>, control: impl FnOnce(&mut Ui)) {
+    const GAP: f32 = 16.0;
     let p = pal(ui);
-    let w = ui.available_width();
-    let r = ui
-        .allocate_ui_with_layout(
-            Vec2::new(w, ROW_H),
-            Layout::left_to_right(Align::Center),
-            |ui| {
-                ui.set_min_size(Vec2::new(w, ROW_H));
-                let lh = 19.0 + if desc.is_some() { 18.0 } else { 0.0 };
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0;
-                    ui.add_space(((ROW_H - lh) / 2.0).max(4.0));
-                    ui.label(RichText::new(label).size(14.0));
-                    if let Some(d) = desc {
-                        ui.label(RichText::new(d).size(12.0).color(p.dim));
-                    }
-                    ui.add_space(4.0);
-                });
-                ui.with_layout(Layout::right_to_left(Align::Center), control);
-            },
-        )
-        .response
-        .rect;
+    let first = Rect::from_min_size(ui.cursor().min, Vec2::new(ui.available_width(), ROW_H));
+    let mut cui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(first)
+            .layout(Layout::right_to_left(Align::Center)),
+    );
+    control(&mut cui);
+    let control_rect = cui.min_rect();
+
+    let lh = 19.0 + if desc.is_some() { 18.0 } else { 0.0 };
+    let top = ((ROW_H - lh) / 2.0).max(4.0);
+    let text_w = (control_rect.left() - GAP - first.left()).max(0.0);
+    let mut tui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(Rect::from_min_size(
+                first.min + egui::vec2(0.0, top),
+                Vec2::new(text_w, ROW_H - top),
+            ))
+            .layout(Layout::top_down(Align::Min)),
+    );
+    tui.spacing_mut().item_spacing.y = 2.0;
+    tui.add(egui::Label::new(RichText::new(label).size(14.0)).wrap());
+    if let Some(d) = desc {
+        tui.add(egui::Label::new(RichText::new(d).size(12.0).color(p.dim)).wrap());
+    }
+
+    let bottom = first
+        .bottom()
+        .max(control_rect.bottom())
+        .max(tui.min_rect().bottom() + 6.0);
+    let r = Rect::from_min_max(first.min, egui::pos2(first.right(), bottom));
+    ui.allocate_rect(r, Sense::hover());
     ui.painter().hline(
         r.x_range(),
         r.bottom(),
@@ -276,6 +291,54 @@ pub fn paint_icon(p: &egui::Painter, icon: &[crate::icons::Stroke], rect: Rect, 
             p.add(egui::Shape::closed_line(pts, stroke));
         } else {
             p.add(egui::Shape::line(pts, stroke));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Draw one row `width` wide; returns the control's rect and every text's rect.
+    fn draw_row(width: f32, label: &str, desc: Option<&str>) -> (Rect, Vec<(String, Rect)>) {
+        let mut control = Rect::NOTHING;
+        let mut out = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
+            ui.set_max_width(width);
+            row(ui, label, desc, |ui| {
+                control = ui.button("Support").rect;
+            });
+        });
+        // nothing uploads the font texture here; egui asks for that to be said
+        out.textures_delta.clear();
+        let texts = out
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => {
+                    Some((t.galley.text().to_string(), t.visual_bounding_rect()))
+                }
+                _ => None,
+            })
+            .filter(|(t, _)| t != "Support")
+            .collect();
+        (control, texts)
+    }
+
+    #[test]
+    fn long_row_text_never_runs_under_the_control() {
+        let long = "Free, with no ads. Support unlocks nothing; it just helps keep the app going. "
+            .repeat(2);
+        let path = r"D:\Books\Comics\A very long folder name\Another very long folder name\Books";
+        for (label, desc) in [
+            ("Support", Some(long.as_str())),
+            (path, None),
+            ("Short", None),
+        ] {
+            let (control, texts) = draw_row(440.0, label, desc);
+            assert!(control.right() <= 450.0, "control pushed out: {control:?}");
+            for (t, r) in texts {
+                assert!(r.right() < control.left(), "{t:?} {r:?} under {control:?}");
+            }
         }
     }
 }
