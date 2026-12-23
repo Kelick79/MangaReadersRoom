@@ -58,13 +58,17 @@ pub fn open_link(url: &str) {
 /// Look for the CLIs on PATH (and where their installers usually put them). A path the
 /// reader chose in Settings wins over the search.
 pub fn detect(custom: &[(CliKind, PathBuf)]) -> Vec<Cli> {
+    if let Ok(mut n) = NOTES.lock() {
+        n.clear();
+    }
     let mut out = Vec::new();
     for kind in [CliKind::Claude, CliKind::Codex] {
         let chosen = custom
             .iter()
             .find(|(k, p)| *k == kind && !p.as_os_str().is_empty())
             .map(|(_, p)| p.clone())
-            .filter(|p| present(p));
+            // the reader picked this file: it counts if it is there or if it runs
+            .filter(|p| present(p) || version_of(p).is_some());
         if let Some(path) = chosen.or_else(|| find(kind)) {
             let version = version_of(&path);
             out.push(Cli {
@@ -81,12 +85,42 @@ pub fn detect(custom: &[(CliKind, PathBuf)]) -> Vec<Cli> {
 /// in `WindowsApps`) are reparse points that `Path::is_file` cannot follow, so only the
 /// link itself is checked.
 fn present(p: &Path) -> bool {
-    p.is_file() || std::fs::symlink_metadata(p).is_ok_and(|m| !m.is_dir())
+    if p.is_file() || std::fs::symlink_metadata(p).is_ok_and(|m| !m.is_dir()) {
+        return true;
+    }
+    // Something is there but cannot be read as a file (a link or folder junction that
+    // will not resolve for us, a permission): if it answers `--version`, it is the CLI.
+    match std::fs::metadata(p) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            let ok = version_of(p).is_some();
+            note(format!("{}: {e}{}", p.display(), if ok { " (runs)" } else { "" }));
+            ok
+        }
+        _ => false,
+    }
+}
+
+/// What the last search ran into, for Settings to show when a CLI is not found.
+static NOTES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+fn note(s: String) {
+    log::info!("CLI search: {s}");
+    if let Ok(mut n) = NOTES.lock()
+        && n.len() < 8
+        && !n.contains(&s)
+    {
+        n.push(s);
+    }
+}
+
+/// Paths that exist but could not be used, from the last [`detect`] (empty when none).
+pub fn search_notes() -> Vec<String> {
+    NOTES.lock().map(|n| n.clone()).unwrap_or_default()
 }
 
 /// `<cli> --version`, first non-empty line, or None after a few seconds.
 fn version_of(path: &Path) -> Option<String> {
-    let mut c = Command::new(path);
+    let mut c = launcher(path);
     c.arg("--version")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -141,6 +175,226 @@ fn find(kind: CliKind) -> Option<PathBuf> {
             present(&p).then_some(p)
         })
     })
+    .or_else(|| installed_elsewhere(kind))
+    .or_else(|| ask_shell(base))
+}
+
+/// The program to start for a CLI path: a PowerShell script (`codex.ps1`, all some
+/// installers leave) goes through PowerShell; anything else starts as it is.
+fn launcher(path: &Path) -> Command {
+    let ps1 = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("ps1"));
+    if cfg!(windows) && ps1 {
+        let mut c = Command::new("powershell.exe");
+        c.args(["-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+            .arg(path);
+        c
+    } else {
+        Command::new(path)
+    }
+}
+
+/// Install layouts that are not a plain folder on PATH: Codex's standalone package
+/// (`<CODEX_HOME>\packages\standalone\current\bin`), the copy the Codex desktop app
+/// keeps under `%LOCALAPPDATA%\OpenAI\Codex\bin\<hash>\`, and npm's native binary.
+fn installed_elsewhere(kind: CliKind) -> Option<PathBuf> {
+    if kind != CliKind::Codex {
+        return None;
+    }
+    let env = |k: &str| std::env::var_os(k).map(PathBuf::from);
+    let exe = if cfg!(windows) { "codex.exe" } else { "codex" };
+    let home = env(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
+    let codex_home = env("CODEX_HOME").or_else(|| home.as_ref().map(|h| h.join(".codex")));
+    // Codex's standalone installer: ...\Programs\OpenAI\Codex\bin is a junction to
+    // <CODEX_HOME>\packages\standalone\current\bin, and `current` a link to
+    // releases\<version>-<target>. Some programs (Explorer among them) cannot follow
+    // that chain, so the release folder is reached directly.
+    if let Some(ch) = &codex_home
+        && let Some(p) = codex_release(&ch.join("packages").join("standalone"), exe)
+    {
+        return Some(p);
+    }
+    let mut direct: Vec<PathBuf> = Vec::new();
+    if let Some(a) = env("APPDATA") {
+        direct.push(
+            a.join("npm")
+                .join("node_modules")
+                .join("@openai")
+                .join("codex")
+                .join("node_modules")
+                .join("@openai")
+                .join("codex-win32-x64")
+                .join("vendor")
+                .join("x86_64-pc-windows-msvc")
+                .join("bin"),
+        );
+    }
+    // An installer or updater run from a terminal inside a packaged (Store/MSIX) app
+    // writes AppData into that app's private copy, which only its own terminals see:
+    // ...\Packages\<app>\LocalCache\Local\Programs\OpenAI\Codex\bin
+    if let Some(l) = env("LOCALAPPDATA")
+        && let Ok(rd) = std::fs::read_dir(l.join("Packages"))
+    {
+        for e in rd.flatten() {
+            direct.push(
+                e.path()
+                    .join("LocalCache")
+                    .join("Local")
+                    .join("Programs")
+                    .join("OpenAI")
+                    .join("Codex")
+                    .join("bin"),
+            );
+        }
+    }
+    if let Some(p) = direct.iter().map(|d| d.join(exe)).find(|p| present(p)) {
+        if p.components().any(|c| c.as_os_str() == "Packages") {
+            note(format!("found in a packaged app's private copy: {}", p.display()));
+        }
+        return Some(p);
+    }
+    // folders holding one copy each (newest wins), e.g. ...\Codex\bin\<hash>\codex.exe
+    let mut parents: Vec<PathBuf> = Vec::new();
+    if let Some(l) = env("LOCALAPPDATA") {
+        parents.push(l.join("OpenAI").join("Codex").join("bin"));
+    }
+    let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
+    for parent in parents {
+        let direct = parent.join(exe);
+        if present(&direct) {
+            return Some(direct);
+        }
+        let Ok(rd) = std::fs::read_dir(&parent) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            if e.file_name().to_string_lossy().starts_with('.') {
+                continue; // ".staging-…" copies in progress
+            }
+            for p in [e.path().join(exe), e.path().join("bin").join(exe)] {
+                if let Ok(m) = std::fs::metadata(&p)
+                    && m.is_file()
+                {
+                    let t = m.modified().unwrap_or(std::time::UNIX_EPOCH);
+                    if best.as_ref().is_none_or(|b| t > b.0) {
+                        best = Some((t, p));
+                    }
+                }
+            }
+        }
+    }
+    best.map(|b| b.1)
+}
+
+/// The Codex the standalone package runs: where `current` points (read as a link, not
+/// followed), else the newest release by version number.
+fn codex_release(standalone: &Path, exe: &str) -> Option<PathBuf> {
+    let releases = standalone.join("releases");
+    if let Ok(t) = std::fs::read_link(standalone.join("current")) {
+        let t = if t.is_absolute() { t } else { standalone.join(t) };
+        // a junction's target can come back as \\?\C:\...; the folder name is enough
+        if let Some(name) = t.file_name() {
+            let p = releases.join(name).join("bin").join(exe);
+            if present(&p) {
+                return Some(p);
+            }
+        }
+    }
+    let mut best: Option<(Vec<u64>, PathBuf)> = None;
+    for e in std::fs::read_dir(&releases).ok()?.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        let Some(v) = release_version(&name) else {
+            continue;
+        };
+        let p = e.path().join("bin").join(exe);
+        if present(&p) && best.as_ref().is_none_or(|b| v > b.0) {
+            best = Some((v, p));
+        }
+    }
+    best.map(|b| b.1)
+}
+
+/// "0.180.0-x86_64-pc-windows-msvc" → [0, 180, 0]; compared as numbers, so 0.180
+/// is newer than 0.99.
+fn release_version(name: &str) -> Option<Vec<u64>> {
+    let v = name.split('-').next()?;
+    let parts: Vec<u64> = v.split('.').map(|x| x.parse().ok()).collect::<Option<_>>()?;
+    (!parts.is_empty()).then_some(parts)
+}
+
+/// Last resort: ask the reader's own shell where the command is, the way their terminal
+/// finds it (a PATH their PowerShell profile sets, e.g. by a Node version manager, is
+/// only there). Takes about a second, and only runs when nothing else found the CLI.
+fn ask_shell(base: &str) -> Option<PathBuf> {
+    let mut c = if cfg!(windows) {
+        let mut c = Command::new("powershell.exe");
+        c.args([
+            "-NoLogo",
+            "-NonInteractive",
+            "-Command",
+            &format!(
+                "(Get-Command {base} -CommandType Application,ExternalScript \
+                 -ErrorAction SilentlyContinue | Select-Object -First 1).Source"
+            ),
+        ]);
+        c
+    } else {
+        let mut c = Command::new(std::env::var_os("SHELL").unwrap_or_else(|| "sh".into()));
+        c.args(["-lc", &format!("command -v {base}")]);
+        c
+    };
+    let out = output_within(&mut c, Duration::from_secs(8))?;
+    let line = out.lines().map(str::trim).rfind(|l| !l.is_empty())?;
+    let p = PathBuf::from(line);
+    // the shell found it, so it is there even if this app cannot read it as a file
+    if !p.is_absolute() {
+        return None;
+    }
+    note(format!("found by the shell: {}", p.display()));
+    // a .ps1 shim usually has a .cmd or .exe twin that starts without PowerShell
+    if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("ps1")) {
+        for ext in ["exe", "cmd"] {
+            let twin = p.with_extension(ext);
+            if present(&twin) {
+                return Some(twin);
+            }
+        }
+    }
+    Some(p)
+}
+
+/// A command's stdout, or None if it fails to start or takes longer than `limit`.
+fn output_within(c: &mut Command, limit: Duration) -> Option<String> {
+    c.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .current_dir(scratch_dir());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x0800_0000);
+    }
+    let mut child = c.spawn().ok()?;
+    let mut so = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut s = String::new();
+        let _ = so.read_to_string(&mut s);
+        s
+    });
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if started.elapsed() > limit => {
+                kill_tree(&mut child);
+                return None;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+            Err(_) => return None,
+        }
+    }
+    reader.join().ok()
 }
 
 /// PATH as this app got it, then PATH as the registry has it now (a CLI installed after
@@ -445,7 +699,7 @@ static PLAIN: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new())
 /// and tools (Claude); config, rules, saved sessions and long reasoning (Codex). The
 /// sign-in is still the reader's own.
 fn command(cli: &Cli, model: &str, lean: bool) -> Command {
-    let mut c = Command::new(&cli.path);
+    let mut c = launcher(&cli.path);
     match cli.kind {
         CliKind::Claude => {
             c.args([
@@ -755,6 +1009,30 @@ mod tests {
             model: Some(Duration::from_millis(1800)),
         };
         assert_eq!(t.cli(), Some(Duration::from_millis(3200)));
+    }
+
+    #[test]
+    fn newest_codex_release_by_number() {
+        let root = std::env::temp_dir().join("mrr-codex-release-test");
+        let _ = std::fs::remove_dir_all(&root);
+        let exe = "codex";
+        for v in ["0.99.0-x86_64-pc-windows-msvc", "0.180.0-x86_64-pc-windows-msvc", "junk"] {
+            let bin = root.join("releases").join(v).join("bin");
+            std::fs::create_dir_all(&bin).unwrap();
+            std::fs::write(bin.join(exe), "").unwrap();
+        }
+        let p = codex_release(&root, exe).unwrap();
+        assert!(p.to_string_lossy().contains("0.180.0"), "{}", p.display());
+        assert_eq!(release_version("0.180.0-x86_64-pc-windows-msvc"), Some(vec![0, 180, 0]));
+        assert_eq!(release_version("junk"), None);
+        // `current` names the release in use, even when it is not the newest
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("releases/0.99.0-x86_64-pc-windows-msvc", root.join("current"))
+                .unwrap();
+            let p = codex_release(&root, exe).unwrap();
+            assert!(p.to_string_lossy().contains("0.99.0"), "{}", p.display());
+        }
     }
 
     #[test]
